@@ -98,13 +98,33 @@ pub fn renderer_init(
         let log_path = "/data/data/io.twoyi/log.txt";
         let outputs = File::create(log_path).unwrap();
         let errors = outputs.try_clone().unwrap();
-        let _ = Command::new("./init")
+        let mut init = init_command(working_dir, &loader_path);
+        let _ = init
             .current_dir(working_dir)
             .env("TYLOADER", loader_path)
             .stdout(Stdio::from(outputs))
             .stderr(Stdio::from(errors))
             .spawn();
     }
+}
+
+/// The Android 8.1 ROM ships a static `/init` that the kernel can run
+/// directly. The Android 12 ROM's init is dynamically linked against the
+/// guest bionic, so it is started through the twoyi loader like every other
+/// guest program (see rom/loader/twoyi_loader.c).
+fn init_command(rootfs: &str, loader: &str) -> Command {
+    let legacy_init = std::path::Path::new(rootfs).join("init");
+    let is_legacy = std::fs::symlink_metadata(&legacy_init)
+        .map(|m| m.file_type().is_file())
+        .unwrap_or(false);
+    if is_legacy {
+        return Command::new("./init");
+    }
+    let host_init = format!("{}/system/bin/init", rootfs);
+    info!("starting Android 12 init through {}", loader);
+    let mut cmd = Command::new(loader);
+    cmd.args(["-T", host_init.as_str(), "/system/bin/init", "/system/bin/init"]);
+    cmd
 }
 
 #[no_mangle]

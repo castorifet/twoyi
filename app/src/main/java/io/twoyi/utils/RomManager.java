@@ -56,7 +56,14 @@ public final class RomManager {
 
     private static final String DEFAULT_INFO = "unknown";
 
+    // Loader of the official Android 8.1 ROM (closed source).
     private static final String LOADER_FILE = "libloader.so";
+
+    // Open-source loader of the Android 12 ROM (rom/loader/twoyi_loader.c).
+    private static final String TWOYI_LOADER_FILE = "libtwoyi_loader.so";
+
+    // rom.ini "loader" value of ROMs that need TWOYI_LOADER_FILE.
+    private static final String TWOYI_LOADER = "twoyi";
 
     private static final String CUSTOM_ROM_FILE_NAME = "rootfs_3rd.7z";
 
@@ -93,6 +100,11 @@ public final class RomManager {
         ensureDir(new File(devDir, "input"));
         ensureDir(new File(devDir, "socket"));
         ensureDir(new File(devDir, "maps"));
+        // Android 12 ROM: guest credentials of running processes, by pid.
+        // Stale entries from the previous run would confuse SO_PEERCRED.
+        File vidDir = new File(devDir, "vid");
+        IOUtils.deleteDirectory(vidDir);
+        ensureDir(vidDir);
 
         ensureDir(new File(context.getDataDir(), "socket"));
 
@@ -134,6 +146,10 @@ public final class RomManager {
         public String desc = DEFAULT_INFO;
         public String md5 = "";
         public long code = 0;
+        // Guest Android version ("12" for the AOSP 12 ROM; old ROMs omit it).
+        public String android = DEFAULT_INFO;
+        // Which userspace loader the ROM's bionic expects.
+        public String loader = DEFAULT_INFO;
 
         @Override
         public String toString() {
@@ -142,6 +158,8 @@ public final class RomManager {
                     ", version='" + version + '\'' +
                     ", md5='" + md5 + '\'' +
                     ", code=" + code +
+                    ", android='" + android + '\'' +
+                    ", loader='" + loader + '\'' +
                     '}';
         }
 
@@ -153,8 +171,18 @@ public final class RomManager {
     public static final RomInfo DEFAULT_ROM_INFO = new RomInfo();
 
     public static boolean romExist(Context context) {
-        File initFile = new File(getRootfsDir(context), "init");
-        return initFile.exists();
+        File rootfs = getRootfsDir(context);
+        // The Android 12 ROM has no /init: the app starts /system/bin/init
+        // through the loader.
+        return new File(rootfs, "init").exists() || new File(rootfs, "system/bin/init").exists();
+    }
+
+    /**
+     * Whether the installed ROM runs its programs through libtwoyi_loader.so
+     * (the Android 12 ROM) instead of the original libloader.so.
+     */
+    public static boolean usesTwoyiLoader(Context context) {
+        return TWOYI_LOADER.equals(getCurrentRomInfo(context).loader);
     }
 
     public static boolean needsUpgrade(Context context) {
@@ -180,7 +208,8 @@ public final class RomManager {
 
     public static String getLoaderPath(Context context) {
         ApplicationInfo applicationInfo = context.getApplicationInfo();
-        return new File(applicationInfo.nativeLibraryDir, LOADER_FILE).getAbsolutePath();
+        String loader = usesTwoyiLoader(context) ? TWOYI_LOADER_FILE : LOADER_FILE;
+        return new File(applicationInfo.nativeLibraryDir, loader).getAbsolutePath();
     }
 
     public static RomInfo getRomInfo(File rom) {
@@ -362,6 +391,8 @@ public final class RomManager {
             info.version = prop.getProperty("version");
             info.desc = prop.getProperty("desc", DEFAULT_INFO);
             info.md5 = prop.getProperty("md5");
+            info.android = prop.getProperty("android", DEFAULT_INFO);
+            info.loader = prop.getProperty("loader", DEFAULT_INFO);
             return info;
         } catch (Throwable e) {
             Log.e(TAG, "read rom info err", e);

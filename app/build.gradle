@@ -56,9 +56,30 @@ task cargoBuild {
     }
 }
 
+// Userspace loader of the Android 12 ROM (rom/loader). It is an executable,
+// packaged as a "library" so that Android extracts it into the executable
+// native library directory.
+task twoyiLoaderBuild {
+    doLast {
+        def ndkDir = null
+        try {
+            ndkDir = android.ndkDirectory
+        } catch (Exception ignored) {
+        }
+        exec {
+            workingDir project.projectDir
+            if (ndkDir != null && ndkDir.exists()) {
+                environment "ANDROID_NDK_HOME", ndkDir.absolutePath
+            }
+            commandLine "sh", "../rom/loader/build.sh", "src/main/jniLibs/arm64-v8a/libtwoyi_loader.so"
+        }
+    }
+}
+
 tasks.whenTaskAdded { task ->
     if ((task.name == 'javaPreCompileDebug' || task.name == 'javaPreCompileRelease')) {
         task.dependsOn 'cargoBuild'
+        task.dependsOn 'twoyiLoaderBuild'
     }
 }
 

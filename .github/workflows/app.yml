@@ -1,0 +1,84 @@
+name: App
+
+# Builds the twoyi APK. The guest ROM comes from, in order of preference:
+#   - the "rom" artifact of a "ROM (Android 12)" run (input rom_run_id),
+#   - the official Android 8.1 rootfs from the twoyi 0.5.4 release.
+on:
+  push:
+    paths: ["app/**", "rom/loader/**", ".github/workflows/app.yml"]
+  pull_request:
+    paths: ["app/**", "rom/loader/**", ".github/workflows/app.yml"]
+  workflow_dispatch:
+    inputs:
+      rom_run_id:
+        description: "Run id of a 'ROM (Android 12)' run whose rootfs.7z to package (empty: official 8.1 ROM)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  NDK_VERSION: "22.1.7171670"
+  OFFICIAL_APK_URL: https://github.com/twoyi/twoyi/releases/download/0.5.4/twoyi_0.5.4-03211927-release.apk
+
+jobs:
+  apk:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "11"
+
+      - name: Install NDK ${{ env.NDK_VERSION }}
+        run: |
+          echo "y" | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${NDK_VERSION}" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          echo "ndk.dir=$ANDROID_HOME/ndk/${NDK_VERSION}" >> local.properties
+          echo "sdk.dir=$ANDROID_HOME" >> local.properties
+
+      - name: Install Rust and cargo-xdk
+        run: |
+          rustup target add aarch64-linux-android
+          cargo install --git https://github.com/tiann/cargo-xdk --locked || cargo install --git https://github.com/tiann/cargo-xdk
+
+      - name: Get the Android 12 ROM
+        if: inputs.rom_run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: rom
+          path: rom-artifact
+          run-id: ${{ inputs.rom_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Put the ROM into the assets
+        run: |
+          mkdir -p app/src/main/assets
+          if [ -f rom-artifact/rootfs.7z ]; then
+            cp rom-artifact/rootfs.7z rom-artifact/rom.ini app/src/main/assets/
+          else
+            curl -fL --retry 4 -o official.apk "$OFFICIAL_APK_URL"
+            unzip -o -j official.apk assets/rootfs.7z assets/rom.ini -d app/src/main/assets/
+          fi
+          ls -la app/src/main/assets
+
+      - name: Build
+        run: ./gradlew --no-daemon assembleDebug
+
+      - name: Size report
+        run: |
+          apk=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          mb() { awk -v b="$1" 'BEGIN { printf "%.1f", b / 1048576 }'; }
+          echo "APK: $(mb "$(stat -c %s "$apk")") MB (target 250-300 MB)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "rootfs.7z: $(mb "$(stat -c %s app/src/main/assets/rootfs.7z)") MB (target 175-225 MB)" | tee -a "$GITHUB_STEP_SUMMARY"
+          unzip -l "$apk" | grep -E "lib/arm64-v8a|assets/" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: twoyi-apk
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 14

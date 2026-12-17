@@ -1,0 +1,23 @@
+name: Loader
+
+on:
+  push:
+    paths: ["rom/loader/**", ".github/workflows/loader.yml"]
+  pull_request:
+    paths: ["rom/loader/**", ".github/workflows/loader.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm qemu-user gcc-aarch64-linux-gnu
+      - name: Test the loader under qemu
+        run: rom/loader/test.sh

@@ -1,0 +1,2 @@
+# twoyi: nothing to mount. The rootfs is a plain directory tree in the twoyi
+# app's private data; /data is a directory inside it.

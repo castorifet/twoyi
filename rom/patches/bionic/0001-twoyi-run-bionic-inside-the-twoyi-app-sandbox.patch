@@ -1,0 +1,1569 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: twoyi <twoyi@localhost>
+Date: Thu, 17 Dec 2026 11:00:19 +0000
+Subject: [PATCH] twoyi: run bionic inside the twoyi app sandbox
+
+Part of the twoyi Android 12 guest ROM (rom/ in the twoyi repository).
+---
+ libc/Android.bp       |   14 +
+ libc/SYSCALLS.TXT     |  178 +++---
+ libc/bionic/twoyi.cpp | 1203 +++++++++++++++++++++++++++++++++++++++++
+ libc/libc.map.txt     |    1 +
+ 4 files changed, 1307 insertions(+), 89 deletions(-)
+ create mode 100644 libc/bionic/twoyi.cpp
+
+diff --git a/libc/Android.bp b/libc/Android.bp
+index 2c0656f..e4367d6 100644
+--- a/libc/Android.bp
++++ b/libc/Android.bp
+@@ -1008,6 +1008,19 @@ genrule {
+     cmd: "$(location fs_config_generator.py) aidarray $(in) > $(out)",
+ }
+ 
++// ========================================================
++// libc_twoyi.a - twoyi container support: path translation,
++// virtual credentials, userspace binder and exec via the loader.
++// Wraps the __twoyi_sys_* stubs renamed in SYSCALLS.TXT.
++// ========================================================
++cc_library_static {
++    defaults: ["libc_defaults"],
++    srcs: ["bionic/twoyi.cpp"],
++    cppflags: ["-Wold-style-cast"],
++    include_dirs: ["bionic/libstdc++/include"],
++    name: "libc_twoyi",
++}
++
+ // ========================================================
+ // libc_bionic_ndk.a- The portions of libc_bionic that can
+ // be safely used in libc_ndk.a (no troublesome global data
+@@ -1448,6 +1461,7 @@ cc_library_static {
+     whole_static_libs: [
+         "libarm-optimized-routines-string",
+         "libasync_safe",
++        "libc_twoyi",
+         "libc_bionic",
+         "libc_bionic_ndk",
+         "libc_bootstrap",
+diff --git a/libc/SYSCALLS.TXT b/libc/SYSCALLS.TXT
+index 391e7af..5280128 100644
+--- a/libc/SYSCALLS.TXT
++++ b/libc/SYSCALLS.TXT
+@@ -26,37 +26,37 @@
+ # This file is processed by a python script named gensyscalls.py, run via
+ # genrules in Android.bp.
+ 
+-int     execve(const char*, char* const*, char* const*)  all
+-
+-uid_t   getuid:getuid32()         lp32
+-uid_t   getuid:getuid()           lp64
+-gid_t   getgid:getgid32()         lp32
+-gid_t   getgid:getgid()           lp64
+-uid_t   geteuid:geteuid32()       lp32
+-uid_t   geteuid:geteuid()         lp64
+-gid_t   getegid:getegid32()       lp32
+-gid_t   getegid:getegid()         lp64
+-uid_t   getresuid:getresuid32(uid_t* ruid, uid_t* euid, uid_t* suid)   lp32
+-uid_t   getresuid:getresuid(uid_t* ruid, uid_t* euid, uid_t* suid)     lp64
+-gid_t   getresgid:getresgid32(gid_t* rgid, gid_t* egid, gid_t* sgid)   lp32
+-gid_t   getresgid:getresgid(gid_t* rgid, gid_t* egid, gid_t* sgid)     lp64
++int     __twoyi_sys_execve:execve(const char*, char* const*, char* const*)  all
++
++uid_t   __twoyi_sys_getuid:getuid32()         lp32
++uid_t   __twoyi_sys_getuid:getuid()           lp64
++gid_t   __twoyi_sys_getgid:getgid32()         lp32
++gid_t   __twoyi_sys_getgid:getgid()           lp64
++uid_t   __twoyi_sys_geteuid:geteuid32()       lp32
++uid_t   __twoyi_sys_geteuid:geteuid()         lp64
++gid_t   __twoyi_sys_getegid:getegid32()       lp32
++gid_t   __twoyi_sys_getegid:getegid()         lp64
++uid_t   __twoyi_sys_getresuid:getresuid32(uid_t* ruid, uid_t* euid, uid_t* suid)   lp32
++uid_t   __twoyi_sys_getresuid:getresuid(uid_t* ruid, uid_t* euid, uid_t* suid)     lp64
++gid_t   __twoyi_sys_getresgid:getresgid32(gid_t* rgid, gid_t* egid, gid_t* sgid)   lp32
++gid_t   __twoyi_sys_getresgid:getresgid(gid_t* rgid, gid_t* egid, gid_t* sgid)     lp64
+ ssize_t readahead(int, off64_t, size_t)     all
+-int     getgroups:getgroups32(int, gid_t*)    lp32
+-int     getgroups:getgroups(int, gid_t*)      lp64
++int     __twoyi_sys_getgroups:getgroups32(int, gid_t*)    lp32
++int     __twoyi_sys_getgroups:getgroups(int, gid_t*)      lp64
+ pid_t   getpgid(pid_t)             all
+ pid_t   getppid()                  all
+ pid_t   getsid(pid_t)              all
+ pid_t   setsid()                   all
+-int     setgid:setgid32(gid_t)     lp32
+-int     setgid:setgid(gid_t)       lp64
+-int     setuid:setuid32(uid_t)    lp32
+-int     setuid:setuid(uid_t)      lp64
+-int     setreuid:setreuid32(uid_t, uid_t)   lp32
+-int     setreuid:setreuid(uid_t, uid_t)     lp64
+-int     setresuid:setresuid32(uid_t, uid_t, uid_t)   lp32
+-int     setresuid:setresuid(uid_t, uid_t, uid_t)     lp64
+-int     setresgid:setresgid32(gid_t, gid_t, gid_t)   lp32
+-int     setresgid:setresgid(gid_t, gid_t, gid_t)     lp64
++int     __twoyi_sys_setgid:setgid32(gid_t)     lp32
++int     __twoyi_sys_setgid:setgid(gid_t)       lp64
++int     __twoyi_sys_setuid:setuid32(uid_t)    lp32
++int     __twoyi_sys_setuid:setuid(uid_t)      lp64
++int     __twoyi_sys_setreuid:setreuid32(uid_t, uid_t)   lp32
++int     __twoyi_sys_setreuid:setreuid(uid_t, uid_t)     lp64
++int     __twoyi_sys_setresuid:setresuid32(uid_t, uid_t, uid_t)   lp32
++int     __twoyi_sys_setresuid:setresuid(uid_t, uid_t, uid_t)     lp64
++int     __twoyi_sys_setresgid:setresgid32(gid_t, gid_t, gid_t)   lp32
++int     __twoyi_sys_setresgid:setresgid(gid_t, gid_t, gid_t)     lp64
+ void*   __brk:brk(void*)           all
+ int     kill(pid_t, int)           all
+ int     tgkill(pid_t tgid, pid_t tid, int sig)  all
+@@ -65,28 +65,28 @@ int     __ptrace:ptrace(int request, int pid, void* addr, void* data)  all
+ # <sys/resource.h>
+ int getrusage(int, struct rusage*)  all
+ int __getpriority:getpriority(int, id_t)  all
+-int setpriority(int, id_t, int)   all
++int __twoyi_sys_setpriority:setpriority(int, id_t, int)   all
+ # On LP64, rlimit and rlimit64 are the same.
+ # On 32-bit systems we use prlimit64 to implement the rlimit64 functions.
+ int getrlimit:ugetrlimit(int, struct rlimit*)  lp32
+ int getrlimit|getrlimit64(int, struct rlimit*)  lp64
+-int setrlimit(int, const struct rlimit*)  lp32
+-int setrlimit|setrlimit64(int, const struct rlimit*)  lp64
+-int prlimit64|prlimit(pid_t, int, struct rlimit64*, const struct rlimit64*)  lp64
+-int prlimit64(pid_t, int, struct rlimit64*, const struct rlimit64*)  lp32
++int __twoyi_sys_setrlimit:setrlimit(int, const struct rlimit*)  lp32
++int __twoyi_sys_setrlimit:setrlimit(int, const struct rlimit*)  lp64
++int __twoyi_sys_prlimit64:prlimit64(pid_t, int, struct rlimit64*, const struct rlimit64*)  lp64
++int __twoyi_sys_prlimit64:prlimit64(pid_t, int, struct rlimit64*, const struct rlimit64*)  lp32
+ 
+-int     setgroups:setgroups32(int, const gid_t*)   lp32
+-int     setgroups:setgroups(int, const gid_t*)     lp64
++int     __twoyi_sys_setgroups:setgroups32(int, const gid_t*)   lp32
++int     __twoyi_sys_setgroups:setgroups(int, const gid_t*)     lp64
+ int     setpgid(pid_t, pid_t)  all
+-int     setregid:setregid32(gid_t, gid_t)  lp32
+-int     setregid:setregid(gid_t, gid_t)    lp64
+-int     chroot(const char*)  all
+-int     prctl(int, unsigned long, unsigned long, unsigned long, unsigned long) all
++int     __twoyi_sys_setregid:setregid32(gid_t, gid_t)  lp32
++int     __twoyi_sys_setregid:setregid(gid_t, gid_t)    lp64
++int     __twoyi_sys_chroot:chroot(const char*)  all
++int     __twoyi_sys_prctl:prctl(int, unsigned long, unsigned long, unsigned long, unsigned long) all
+ long    __arch_prctl:arch_prctl(int, unsigned long) x86_64
+-int     capget(cap_user_header_t header, cap_user_data_t data) all
+-int     capset(cap_user_header_t header, const cap_user_data_t data) all
++int     __twoyi_sys_capget:capget(cap_user_header_t header, cap_user_data_t data) all
++int     __twoyi_sys_capset:capset(cap_user_header_t header, const cap_user_data_t data) all
+ int     sigaltstack(const stack_t*, stack_t*) all
+-int     acct(const char*  filepath)  all
++int     __twoyi_sys_acct:acct(const char*  filepath)  all
+ 
+ # file descriptors
+ ssize_t     read(int, void*, size_t)        all
+@@ -105,7 +105,7 @@ ssize_t     preadv|preadv64(int, const struct iovec*, int, off_t) lp64
+ ssize_t     __pwritev64:pwritev(int, const struct iovec*, int, long, long) lp32
+ ssize_t     pwritev|pwritev64(int, const struct iovec*, int, off_t) lp64
+ 
+-int         __close:close(int)  all
++int         __twoyi_sys_close:close(int)  all
+ pid_t       __getpid:getpid()  all
+ int memfd_create(const char*, unsigned) all
+ int         munmap(void*, size_t)  all
+@@ -120,7 +120,7 @@ int         munlock(const void* addr, size_t len)   all
+ int         mlockall(int flags)   all
+ int         munlockall()   all
+ int         mincore(void*  start, size_t  length, unsigned char*  vec)   all
+-int         __ioctl:ioctl(int, int, void*)  all
++int         __twoyi_sys_ioctl:ioctl(int, int, void*)  all
+ ssize_t     readv(int, const struct iovec*, int)   all
+ ssize_t     writev(int, const struct iovec*, int)  all
+ int         __fcntl64:fcntl64(int, int, void*)  lp32
+@@ -132,8 +132,8 @@ int         __dup:dup(int)  all
+ int         __dup3:dup3(int, int, int)   all
+ int         fsync(int)  all
+ int         fdatasync(int) all
+-int         fchown:fchown32(int, uid_t, gid_t)  lp32
+-int         fchown:fchown(int, uid_t, gid_t)    lp64
++int         __twoyi_sys_fchown:fchown32(int, uid_t, gid_t)  lp32
++int         __twoyi_sys_fchown:fchown(int, uid_t, gid_t)    lp64
+ void        sync(void)  all
+ int         syncfs(int)  all
+ int         __fsetxattr:fsetxattr(int, const char*, const void*, size_t, int) all
+@@ -143,21 +143,21 @@ int         fremovexattr(int, const char*) all
+ 
+ int __getdents64:getdents64(unsigned int, struct dirent*, unsigned int)   all
+ 
+-int __openat:openat(int, const char*, int, mode_t) all
+-int __faccessat:faccessat(int, const char*, int)  all
+-int __fchmodat:fchmodat(int, const char*, mode_t)  all
+-int fchownat(int, const char*, uid_t, gid_t, int)  all
+-int fstatat64|fstatat:fstatat64(int, const char*, struct stat*, int)   lp32
+-int fstatat64|fstatat:newfstatat(int, const char*, struct stat*, int)  arm64,x86_64
+-int linkat(int, const char*, int, const char*, int)  all
+-int mkdirat(int, const char*, mode_t)  all
+-int mknodat(int, const char*, mode_t, dev_t)  all
+-int readlinkat(int, const char*, char*, size_t)  all
+-int renameat(int, const char*, int, const char*)  all
+-int renameat2(int, const char*, int, const char*, unsigned)  all
+-int symlinkat(const char*, int, const char*)  all
+-int unlinkat(int, const char*, int)   all
+-int utimensat(int, const char*, const struct timespec times[2], int)  all
++int __twoyi_sys_openat:openat(int, const char*, int, mode_t) all
++int __twoyi_sys_faccessat:faccessat(int, const char*, int)  all
++int __twoyi_sys_fchmodat:fchmodat(int, const char*, mode_t)  all
++int __twoyi_sys_fchownat:fchownat(int, const char*, uid_t, gid_t, int)  all
++int __twoyi_sys_fstatat64:fstatat64(int, const char*, struct stat*, int)   lp32
++int __twoyi_sys_fstatat64:newfstatat(int, const char*, struct stat*, int)  arm64,x86_64
++int __twoyi_sys_linkat:linkat(int, const char*, int, const char*, int)  all
++int __twoyi_sys_mkdirat:mkdirat(int, const char*, mode_t)  all
++int __twoyi_sys_mknodat:mknodat(int, const char*, mode_t, dev_t)  all
++int __twoyi_sys_readlinkat:readlinkat(int, const char*, char*, size_t)  all
++int __twoyi_sys_renameat:renameat(int, const char*, int, const char*)  all
++int __twoyi_sys_renameat2:renameat2(int, const char*, int, const char*, unsigned)  all
++int __twoyi_sys_symlinkat:symlinkat(const char*, int, const char*)  all
++int __twoyi_sys_unlinkat:unlinkat(int, const char*, int)   all
++int __twoyi_sys_utimensat:utimensat(int, const char*, const struct timespec times[2], int)  all
+ 
+ # Paired off_t/off64_t system calls. On 64-bit systems,
+ # sizeof(off_t) == sizeof(off64_t), so there we emit two symbols that are
+@@ -171,12 +171,12 @@ int ftruncate|ftruncate64(int, off_t) lp64
+ ssize_t sendfile(int out_fd, int in_fd, off_t* offset, size_t count) lp32
+ ssize_t sendfile64(int out_fd, int in_fd, off64_t* offset, size_t count) lp32
+ ssize_t sendfile|sendfile64(int out_fd, int in_fd, off_t* offset, size_t count) lp64
+-int truncate(const char*, off_t) lp32
++int __twoyi_sys_truncate:truncate(const char*, off_t) lp32
+ int truncate64(const char*, off64_t) lp32
+-int truncate|truncate64(const char*, off_t) lp64
++int __twoyi_sys_truncate:truncate(const char*, off_t) lp64
+ # (mmap only gets two lines because we only used the 64-bit variant on 32-bit systems.)
+ void* __mmap2:mmap2(void*, size_t, int, int, int, long)   lp32
+-void* mmap|mmap64(void*, size_t, int, int, int, off_t)  lp64
++void* __twoyi_sys_mmap:mmap(void*, size_t, int, int, int, off_t)  lp64
+ # (fallocate only gets two lines because there is no 32-bit variant.)
+ int fallocate64:fallocate(int, int, off64_t, off64_t) lp32
+ int fallocate|fallocate64(int, int, off_t, off_t) lp64
+@@ -189,28 +189,28 @@ int __fadvise64:fadvise64(int, off64_t, off64_t, int) lp64
+ 
+ int __fstatfs64:fstatfs64(int, size_t, struct statfs*)  lp32
+ int __fstatfs:fstatfs(int, struct statfs*)  lp64
+-int __statfs64:statfs64(const char*, size_t, struct statfs*)  lp32
+-int __statfs:statfs(const char*, struct statfs*)  lp64
++int __twoyi_sys_statfs64:statfs64(const char*, size_t, struct statfs*)  lp32
++int __twoyi_sys_statfs:statfs(const char*, struct statfs*)  lp64
+ 
+ int     fstat64|fstat:fstat64(int, struct stat*)    lp32
+ int     fstat64|fstat:fstat(int, struct stat*)    arm64,x86_64
+ 
+ # file system
+-int     chdir(const char*)              all
+-int     mount(const char*, const char*, const char*, unsigned long, const void*)  all
+-int     umount2(const char*, int)  all
+-int     __getcwd:getcwd(char* buf, size_t size)  all
++int     __twoyi_sys_chdir:chdir(const char*)              all
++int     __twoyi_sys_mount:mount(const char*, const char*, const char*, unsigned long, const void*)  all
++int     __twoyi_sys_umount2:umount2(const char*, int)  all
++int     __twoyi_sys_getcwd:getcwd(char* buf, size_t size)  all
+ int     fchdir(int)    all
+-int     setxattr(const char*, const char*, const void*, size_t, int) all
+-int     lsetxattr(const char*, const char*, const void*, size_t, int) all
+-ssize_t getxattr(const char*, const char*, void*, size_t) all
+-ssize_t lgetxattr(const char*, const char*, void*, size_t) all
+-ssize_t listxattr(const char*, char*, size_t) all
+-ssize_t llistxattr(const char*, char*, size_t) all
+-int     removexattr(const char*, const char*) all
+-int     lremovexattr(const char*, const char*) all
+-int statx(int, const char*, int, unsigned, struct statx*) all
+-int     swapon(const char*, int) all
++int     __twoyi_sys_setxattr:setxattr(const char*, const char*, const void*, size_t, int) all
++int     __twoyi_sys_lsetxattr:lsetxattr(const char*, const char*, const void*, size_t, int) all
++ssize_t __twoyi_sys_getxattr:getxattr(const char*, const char*, void*, size_t) all
++ssize_t __twoyi_sys_lgetxattr:lgetxattr(const char*, const char*, void*, size_t) all
++ssize_t __twoyi_sys_listxattr:listxattr(const char*, char*, size_t) all
++ssize_t __twoyi_sys_llistxattr:llistxattr(const char*, char*, size_t) all
++int     __twoyi_sys_removexattr:removexattr(const char*, const char*) all
++int     __twoyi_sys_lremovexattr:lremovexattr(const char*, const char*) all
++int __twoyi_sys_statx:statx(int, const char*, int, unsigned, struct statx*) all
++int     __twoyi_sys_swapon:swapon(const char*, int) all
+ int     swapoff(const char*) all
+ 
+ # time
+@@ -245,17 +245,17 @@ int     __signalfd4:signalfd4(int, const sigset64_t*, size_t, int)  all
+ # sockets
+ int           __socket:socket(int, int, int)              arm,lp64
+ int           __socketpair:socketpair(int, int, int, int*)    arm,lp64
+-int           bind(int, struct sockaddr*, socklen_t)  arm,lp64
+-int           __connect:connect(int, struct sockaddr*, socklen_t)   arm,lp64
++int           __twoyi_sys_bind:bind(int, struct sockaddr*, socklen_t)  arm,lp64
++int           __twoyi_sys_connect:connect(int, struct sockaddr*, socklen_t)   arm,lp64
+ int           listen(int, int)                   arm,lp64
+ int           __accept4:accept4(int, struct sockaddr*, socklen_t*, int)  arm,lp64
+-int           getsockname(int, struct sockaddr*, socklen_t*)  arm,lp64
+-int           getpeername(int, struct sockaddr*, socklen_t*)  arm,lp64
++int           __twoyi_sys_getsockname:getsockname(int, struct sockaddr*, socklen_t*)  arm,lp64
++int           __twoyi_sys_getpeername:getpeername(int, struct sockaddr*, socklen_t*)  arm,lp64
+ ssize_t       __sendto:sendto(int, const void*, size_t, int, const struct sockaddr*, socklen_t)  arm,lp64
+ ssize_t       recvfrom(int, void*, size_t, unsigned int, struct sockaddr*, socklen_t*)  arm,lp64
+ int           shutdown(int, int)  arm,lp64
+ int           setsockopt(int, int, int, const void*, socklen_t)  arm,lp64
+-int           getsockopt(int, int, int, void*, socklen_t*)    arm,lp64
++int           __twoyi_sys_getsockopt:getsockopt(int, int, int, void*, socklen_t*)    arm,lp64
+ ssize_t       __recvmsg:recvmsg(int, struct msghdr*, unsigned int)   arm,lp64
+ ssize_t       __sendmsg:sendmsg(int, const struct msghdr*, unsigned int)  arm,lp64
+ int           __recvmmsg:recvmmsg(int, struct mmsghdr*, unsigned int, int, const struct timespec*)   arm,lp64
+@@ -281,7 +281,7 @@ int           __recvmmsg:socketcall:19(int, struct mmsghdr*, unsigned int, int,
+ int           __sendmmsg:socketcall:20(int, struct mmsghdr*, unsigned int, int)   x86
+ 
+ # scheduler & real-time
+-int sched_setscheduler(pid_t pid, int policy, const struct sched_param* param)  all
++int __twoyi_sys_sched_setscheduler:sched_setscheduler(pid_t pid, int policy, const struct sched_param* param)  all
+ int sched_getscheduler(pid_t pid)  all
+ int sched_yield(void)  all
+ int sched_setparam(pid_t pid, const struct sched_param* param)  all
+@@ -290,8 +290,8 @@ int sched_get_priority_max(int policy)  all
+ int sched_get_priority_min(int policy)  all
+ int sched_rr_get_interval(pid_t pid, struct timespec* interval)  all
+ int sched_setaffinity(pid_t pid, size_t setsize, const cpu_set_t* set) all
+-int setns(int, int) all
+-int unshare(int) all
++int __twoyi_sys_setns:setns(int, int) all
++int __twoyi_sys_unshare:unshare(int) all
+ int __sched_getaffinity:sched_getaffinity(pid_t pid, size_t setsize, cpu_set_t* set)  all
+ int __getcpu:getcpu(unsigned*, unsigned*, void*) all
+ 
+@@ -319,7 +319,7 @@ void _exit|_Exit:exit_group(int)  all
+ void __exit:exit(int)  all
+ 
+ int inotify_init1(int)  all
+-int inotify_add_watch(int, const char*, unsigned int)  all
++int __twoyi_sys_inotify_add_watch:inotify_add_watch(int, const char*, unsigned int)  all
+ int inotify_rm_watch(int, unsigned int)  all
+ 
+ int __pselect6:pselect6(int, fd_set*, fd_set*, fd_set*, timespec*, void*)  all
+@@ -332,8 +332,8 @@ int quotactl(int, const char*, int, char*)  all
+ 
+ int __set_tid_address:set_tid_address(int*)  all
+ 
+-int setfsgid(gid_t)  all
+-int setfsuid(uid_t)  all
++int __twoyi_sys_setfsgid:setfsgid(gid_t)  all
++int __twoyi_sys_setfsuid:setfsuid(uid_t)  all
+ 
+ int setdomainname(const char*, size_t)  all
+ int sethostname(const char*, size_t)  all
+diff --git a/libc/bionic/twoyi.cpp b/libc/bionic/twoyi.cpp
+new file mode 100644
+index 0000000..6a5933f
+--- /dev/null
++++ b/libc/bionic/twoyi.cpp
+@@ -0,0 +1,1203 @@
++/*
++ * Twoyi container support for bionic (Android 12).
++ *
++ * The guest Android system runs as ordinary processes of the host app
++ * io.twoyi: no root, no mount namespace, no SELinux, no kernel binder.
++ * This file makes that work by wrapping the raw syscall stubs (renamed to
++ * __twoyi_sys_* in SYSCALLS.TXT) with:
++ *
++ *  1. Path translation: guest absolute paths are moved under TWOYI_ROOT,
++ *     except for a few host pseudo filesystems (/proc, /sys, a few /dev
++ *     nodes). Paths coming back from the kernel (getcwd, readlink,
++ *     getsockname, /proc/<pid>/maps) have TWOYI_ROOT stripped again.
++ *  2. exec through the userspace loader: the kernel would resolve the guest
++ *     PT_INTERP (/system/bin/linker64) on the host, so every execve() runs
++ *     $TYLOADER instead, which maps the guest linker and program itself.
++ *  3. Virtual credentials: set*id/capset/chown/mount and friends succeed
++ *     and only change per-process state; get*id report that state. The
++ *     state follows exec through $TWOYI_CREDS and is published in
++ *     TWOYI_ROOT/dev/vid/<pid> so SO_PEERCRED can report guest uids.
++ *  4. Userspace binder: /dev/binder, /dev/vndbinder and /dev/hwbinder are
++ *     served by libvbinder.so / libvhwbinder.so (open/ioctl/mmap emulation
++ *     over unix sockets, taken from the official twoyi ROM).
++ *
++ * Only LP64 (arm64) is supported.
++ */
++
++#include <dlfcn.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <linux/capability.h>
++#include <linux/input.h>
++#include <sys/capability.h>
++#include <sys/inotify.h>
++#include <sys/mount.h>
++#include <sys/swap.h>
++#include <sys/xattr.h>
++#include <stdio.h>
++#include <sched.h>
++#include <stdarg.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/auxv.h>
++#include <sys/mman.h>
++#include <sys/prctl.h>
++#include <sys/resource.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/statfs.h>
++#include <sys/syscall.h>
++#include <sys/types.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++#include "private/ErrnoRestorer.h"
++
++#if !defined(__LP64__)
++#error "twoyi bionic support is LP64 only"
++#endif
++
++#define TWOYI_ROOT "/data/data/io.twoyi/rootfs"
++#define TWOYI_DEFAULT_LOADER "/data/data/io.twoyi/loader64"
++
++static constexpr size_t kRootLen = sizeof(TWOYI_ROOT) - 1;
++static constexpr size_t kPathMax = 4096;
++
++extern "C" char** environ;
++
++// ---------------------------------------------------------------------------
++// Raw syscalls (generated from SYSCALLS.TXT).
++// ---------------------------------------------------------------------------
++extern "C" {
++int __twoyi_sys_execve(const char*, char* const*, char* const*);
++int __twoyi_sys_chroot(const char*);
++int __twoyi_sys_close(int);
++int __twoyi_sys_ioctl(int, int, void*);
++int __twoyi_sys_openat(int, const char*, int, mode_t);
++int __twoyi_sys_faccessat(int, const char*, int);
++int __twoyi_sys_fchmodat(int, const char*, mode_t);
++int __twoyi_sys_fchownat(int, const char*, uid_t, gid_t, int);
++int __twoyi_sys_fstatat64(int, const char*, struct stat*, int);
++int __twoyi_sys_linkat(int, const char*, int, const char*, int);
++int __twoyi_sys_mkdirat(int, const char*, mode_t);
++int __twoyi_sys_mknodat(int, const char*, mode_t, dev_t);
++ssize_t __twoyi_sys_readlinkat(int, const char*, char*, size_t);
++int __twoyi_sys_renameat(int, const char*, int, const char*);
++int __twoyi_sys_renameat2(int, const char*, int, const char*, unsigned);
++int __twoyi_sys_symlinkat(const char*, int, const char*);
++int __twoyi_sys_unlinkat(int, const char*, int);
++int __twoyi_sys_utimensat(int, const char*, const struct timespec*, int);
++int __twoyi_sys_truncate(const char*, off_t);
++void* __twoyi_sys_mmap(void*, size_t, int, int, int, off_t);
++int __twoyi_sys_statfs(const char*, struct statfs*);
++int __twoyi_sys_chdir(const char*);
++int __twoyi_sys_mount(const char*, const char*, const char*, unsigned long, const void*);
++int __twoyi_sys_umount2(const char*, int);
++int __twoyi_sys_getcwd(char*, size_t);
++int __twoyi_sys_setxattr(const char*, const char*, const void*, size_t, int);
++int __twoyi_sys_lsetxattr(const char*, const char*, const void*, size_t, int);
++ssize_t __twoyi_sys_getxattr(const char*, const char*, void*, size_t);
++ssize_t __twoyi_sys_lgetxattr(const char*, const char*, void*, size_t);
++ssize_t __twoyi_sys_listxattr(const char*, char*, size_t);
++ssize_t __twoyi_sys_llistxattr(const char*, char*, size_t);
++int __twoyi_sys_removexattr(const char*, const char*);
++int __twoyi_sys_lremovexattr(const char*, const char*);
++int __twoyi_sys_statx(int, const char*, int, unsigned, struct statx*);
++int __twoyi_sys_swapon(const char*, int);
++int __twoyi_sys_bind(int, const struct sockaddr*, socklen_t);
++int __twoyi_sys_connect(int, const struct sockaddr*, socklen_t);
++int __twoyi_sys_getsockname(int, struct sockaddr*, socklen_t*);
++int __twoyi_sys_getpeername(int, struct sockaddr*, socklen_t*);
++int __twoyi_sys_getsockopt(int, int, int, void*, socklen_t*);
++int __twoyi_sys_inotify_add_watch(int, const char*, uint32_t);
++uid_t __twoyi_sys_getuid();
++int __twoyi_sys_unshare(int);
++int __twoyi_sys_prctl(int, unsigned long, unsigned long, unsigned long, unsigned long);
++int __twoyi_sys_setrlimit(int, const struct rlimit*);
++int __twoyi_sys_prlimit64(pid_t, int, const struct rlimit64*, struct rlimit64*);
++int __twoyi_sys_sched_setscheduler(pid_t, int, const struct sched_param*);
++int __twoyi_sys_setpriority(int, id_t, int);
++}
++
++// ---------------------------------------------------------------------------
++// Small string helpers (no malloc: these run inside the dynamic linker,
++// in vfork children and in signal handlers).
++// ---------------------------------------------------------------------------
++static bool starts_with_dir(const char* path, const char* prefix) {
++  size_t n = strlen(prefix);
++  return strncmp(path, prefix, n) == 0 && (path[n] == '\0' || path[n] == '/');
++}
++
++static bool starts_with(const char* s, const char* prefix) {
++  return strncmp(s, prefix, strlen(prefix)) == 0;
++}
++
++static bool in_rootfs(const char* host_path) {
++  return strncmp(host_path, TWOYI_ROOT, kRootLen) == 0 &&
++         (host_path[kRootLen] == '\0' || host_path[kRootLen] == '/');
++}
++
++static int set_errno(int e) {
++  errno = e;
++  return -1;
++}
++
++// Host paths that the guest sees unchanged.
++static bool is_host_passthrough(const char* p) {
++  // The app's own data directory (vbinder sockets, loader symlink).
++  if (starts_with_dir(p, "/data/data/io.twoyi")) return true;
++  if (starts_with_dir(p, "/proc")) {
++    // Boot parameters come from the rootfs, not from the host phone.
++    return strcmp(p, "/proc/cmdline") != 0 && strcmp(p, "/proc/bootconfig") != 0 &&
++           !starts_with_dir(p, "/proc/device-tree");
++  }
++  if (starts_with_dir(p, "/sys")) {
++    // Hide host SELinux so libselinux reports "disabled"; hide the gadget.
++    return !starts_with_dir(p, "/sys/fs/selinux") && !starts_with_dir(p, "/sys/class/android_usb");
++  }
++  if (starts_with_dir(p, "/dev")) {
++    static const char* const kHostDev[] = {
++        "/dev/null", "/dev/zero",  "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty",
++        "/dev/ptmx", "/dev/pts",   "/dev/ion",  "/dev/dma_heap", "/dev/fuse",  "/dev/fd",
++        "/dev/stdin", "/dev/stdout", "/dev/stderr",
++    };
++    for (const char* d : kHostDev) {
++      if (starts_with_dir(p, d)) return true;
++    }
++    // /dev/ashmem and /dev/ashmem<boot id> (Android 12 libcutils).
++    if (starts_with(p, "/dev/ashmem")) return true;
++    return false;
++  }
++  return false;
++}
++
++// Translates a guest path to a host path. Returns |path| itself when nothing
++// has to change, |buf| otherwise, or nullptr (errno set) if it does not fit.
++static const char* to_host(const char* path, char* buf, size_t len) {
++  if (path == nullptr || path[0] != '/') return path;  // relative or invalid
++  if (in_rootfs(path) || is_host_passthrough(path)) return path;
++  size_t n = strlen(path);
++  if (kRootLen + n + 1 > len) {
++    errno = ENAMETOOLONG;
++    return nullptr;
++  }
++  memcpy(buf, TWOYI_ROOT, kRootLen);
++  memcpy(buf + kRootLen, path, n + 1);
++  return buf;
++}
++
++// Strips TWOYI_ROOT from a host path in place. Returns the new length.
++static size_t to_guest_inplace(char* p, size_t n) {
++  if (n >= kRootLen && strncmp(p, TWOYI_ROOT, kRootLen) == 0 &&
++      (n == kRootLen || p[kRootLen] == '/' || p[kRootLen] == '\0')) {
++    if (n == kRootLen || p[kRootLen] == '\0') {
++      p[0] = '/';
++      p[1] = '\0';
++      return 1;
++    }
++    memmove(p, p + kRootLen, n - kRootLen + 1);
++    return n - kRootLen;
++  }
++  return n;
++}
++
++#define TO_HOST(var, path)                     \
++  char var##_buf[kPathMax];                    \
++  const char* var = to_host(path, var##_buf, sizeof(var##_buf)); \
++  if ((path) != nullptr && var == nullptr) return -1
++
++// ---------------------------------------------------------------------------
++// The executable path. With the loader /proc/self/exe is the loader, so the
++// guest path is taken from AT_EXECFN (set by the loader).
++// ---------------------------------------------------------------------------
++static bool is_self_exe(const char* p) {
++  if (strcmp(p, "/proc/self/exe") == 0) return true;
++  if (strncmp(p, "/proc/", 6) != 0) return false;
++  char* end = nullptr;
++  long pid = strtol(p + 6, &end, 10);
++  return end != p + 6 && pid == getpid() && strcmp(end, "/exe") == 0;
++}
++
++static const char* guest_execfn() {
++  const char* fn = reinterpret_cast<const char*>(getauxval(AT_EXECFN));
++  return (fn != nullptr && fn[0] == '/') ? fn : nullptr;
++}
++
++// ---------------------------------------------------------------------------
++// Virtual credentials.
++// ---------------------------------------------------------------------------
++namespace {
++struct Creds {
++  bool loaded;
++  uid_t ruid, euid, suid, fsuid;
++  gid_t rgid, egid, sgid, fsgid;
++  int ngroups;
++  gid_t groups[64];
++};
++Creds g_creds;
++}  // namespace
++
++static const char* env_lookup(char* const* envp, const char* name) {
++  if (envp == nullptr) return nullptr;
++  size_t n = strlen(name);
++  for (char* const* e = envp; *e != nullptr; ++e) {
++    if (strncmp(*e, name, n) == 0 && (*e)[n] == '=') return *e + n + 1;
++  }
++  return nullptr;
++}
++
++static unsigned long parse_ul(const char** s) {
++  unsigned long v = 0;
++  while (**s >= '0' && **s <= '9') v = v * 10 + (*(*s)++ - '0');
++  return v;
++}
++
++static Creds& creds() {
++  if (!g_creds.loaded) {
++    g_creds.loaded = true;
++    // Format: ruid:euid:suid:rgid:egid:sgid:g1,g2,...  Absent means root.
++    const char* s = env_lookup(environ, "TWOYI_CREDS");
++    if (s != nullptr) {
++      unsigned long v[6] = {};
++      for (int i = 0; i < 6; ++i) {
++        v[i] = parse_ul(&s);
++        if (*s == ':') ++s;
++      }
++      g_creds.ruid = v[0]; g_creds.euid = v[1]; g_creds.suid = v[2];
++      g_creds.rgid = v[3]; g_creds.egid = v[4]; g_creds.sgid = v[5];
++      while (*s >= '0' && *s <= '9' && g_creds.ngroups < 64) {
++        g_creds.groups[g_creds.ngroups++] = parse_ul(&s);
++        if (*s == ',') ++s;
++      }
++    }
++    g_creds.fsuid = g_creds.euid;
++    g_creds.fsgid = g_creds.egid;
++  }
++  return g_creds;
++}
++
++static char* fmt_ul(char* p, unsigned long v) {
++  char tmp[24];
++  int n = 0;
++  do { tmp[n++] = '0' + (v % 10); v /= 10; } while (v != 0);
++  while (n > 0) *p++ = tmp[--n];
++  return p;
++}
++
++// Writes "TWOYI_CREDS=..." into |out| (at least 1024 bytes).
++static void format_creds_env(char* out) {
++  Creds& c = creds();
++  char* p = out;
++  memcpy(p, "TWOYI_CREDS=", 12);
++  p += 12;
++  unsigned long v[6] = {c.ruid, c.euid, c.suid, c.rgid, c.egid, c.sgid};
++  for (int i = 0; i < 6; ++i) {
++    p = fmt_ul(p, v[i]);
++    *p++ = ':';
++  }
++  for (int i = 0; i < c.ngroups; ++i) {
++    if (i) *p++ = ',';
++    p = fmt_ul(p, c.groups[i]);
++  }
++  *p = '\0';
++}
++
++// Publishes our uid/gid for peers (SO_PEERCRED) in TWOYI_ROOT/dev/vid/<pid>.
++static void publish_creds() {
++  ErrnoRestorer errno_restorer;
++  char path[128] = TWOYI_ROOT "/dev/vid/";
++  char* p = fmt_ul(path + strlen(path), getpid());
++  *p = '\0';
++  int fd = __twoyi_sys_openat(AT_FDCWD, path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
++  if (fd < 0) return;
++  char line[64];
++  char* q = fmt_ul(line, creds().euid);
++  *q++ = ' ';
++  q = fmt_ul(q, creds().egid);
++  *q++ = '\n';
++  write(fd, line, q - line);
++  __twoyi_sys_close(fd);
++}
++
++static bool lookup_peer_creds(pid_t pid, uid_t* uid, gid_t* gid) {
++  char path[128] = TWOYI_ROOT "/dev/vid/";
++  char* p = fmt_ul(path + strlen(path), pid);
++  *p = '\0';
++  int fd = __twoyi_sys_openat(AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
++  if (fd < 0) return false;
++  char line[64] = {};
++  ssize_t n = read(fd, line, sizeof(line) - 1);
++  __twoyi_sys_close(fd);
++  if (n <= 0) return false;
++  const char* s = line;
++  *uid = parse_ul(&s);
++  if (*s == ' ') ++s;
++  *gid = parse_ul(&s);
++  return true;
++}
++
++static bool is_root() { return creds().euid == 0; }
++
++extern "C" uid_t getuid() { return creds().ruid; }
++extern "C" uid_t geteuid() { return creds().euid; }
++extern "C" gid_t getgid() { return creds().rgid; }
++extern "C" gid_t getegid() { return creds().egid; }
++
++extern "C" int getresuid(uid_t* r, uid_t* e, uid_t* s) {
++  if (r) *r = creds().ruid;
++  if (e) *e = creds().euid;
++  if (s) *s = creds().suid;
++  return 0;
++}
++
++extern "C" int getresgid(gid_t* r, gid_t* e, gid_t* s) {
++  if (r) *r = creds().rgid;
++  if (e) *e = creds().egid;
++  if (s) *s = creds().sgid;
++  return 0;
++}
++
++extern "C" int getgroups(int size, gid_t* list) {
++  Creds& c = creds();
++  if (size == 0) return c.ngroups;
++  if (size < c.ngroups) return set_errno(EINVAL);
++  memcpy(list, c.groups, c.ngroups * sizeof(gid_t));
++  return c.ngroups;
++}
++
++extern "C" int setgroups(size_t size, const gid_t* list) {
++  if (!is_root()) return set_errno(EPERM);
++  if (size > 64) return set_errno(EINVAL);
++  Creds& c = creds();
++  c.ngroups = size;
++  if (size) memcpy(c.groups, list, size * sizeof(gid_t));
++  return 0;
++}
++
++static const uid_t kKeep = static_cast<uid_t>(-1);
++
++extern "C" int setresuid(uid_t r, uid_t e, uid_t s) {
++  Creds& c = creds();
++  if (!is_root()) {
++    const uid_t req[3] = {r, e, s};
++    for (uid_t v : req) {
++      if (v != kKeep && v != c.ruid && v != c.euid && v != c.suid) return set_errno(EPERM);
++    }
++  }
++  if (r != kKeep) c.ruid = r;
++  if (e != kKeep) c.euid = e;
++  if (s != kKeep) c.suid = s;
++  c.fsuid = c.euid;
++  publish_creds();
++  return 0;
++}
++
++extern "C" int setresgid(gid_t r, gid_t e, gid_t s) {
++  Creds& c = creds();
++  if (!is_root()) {
++    const gid_t req[3] = {r, e, s};
++    for (gid_t v : req) {
++      if (v != kKeep && v != c.rgid && v != c.egid && v != c.sgid) return set_errno(EPERM);
++    }
++  }
++  if (r != kKeep) c.rgid = r;
++  if (e != kKeep) c.egid = e;
++  if (s != kKeep) c.sgid = s;
++  c.fsgid = c.egid;
++  publish_creds();
++  return 0;
++}
++
++extern "C" int setuid(uid_t u) {
++  return is_root() ? setresuid(u, u, u) : setresuid(kKeep, u, kKeep);
++}
++extern "C" int setgid(gid_t g) {
++  return is_root() ? setresgid(g, g, g) : setresgid(kKeep, g, kKeep);
++}
++extern "C" int setreuid(uid_t r, uid_t e) { return setresuid(r, e, kKeep); }
++extern "C" int setregid(gid_t r, gid_t e) { return setresgid(r, e, kKeep); }
++
++extern "C" int setfsuid(uid_t u) {
++  uid_t old = creds().fsuid;
++  if (u != kKeep) creds().fsuid = u;
++  return old;
++}
++extern "C" int setfsgid(gid_t g) {
++  gid_t old = creds().fsgid;
++  if (g != kKeep) creds().fsgid = g;
++  return old;
++}
++
++extern "C" int capget(cap_user_header_t hdr, cap_user_data_t data) {
++  if (hdr == nullptr) return set_errno(EFAULT);
++  if (hdr->version != _LINUX_CAPABILITY_VERSION_3 &&
++      hdr->version != _LINUX_CAPABILITY_VERSION_2 &&
++      hdr->version != _LINUX_CAPABILITY_VERSION_1) {
++    hdr->version = _LINUX_CAPABILITY_VERSION_3;
++    return data == nullptr ? 0 : set_errno(EINVAL);
++  }
++  if (data == nullptr) return 0;
++  int words = hdr->version == _LINUX_CAPABILITY_VERSION_1 ? 1 : 2;
++  uint32_t v = is_root() ? 0xffffffffu : 0;
++  for (int i = 0; i < words; ++i) {
++    data[i].effective = data[i].permitted = data[i].inheritable = v;
++  }
++  return 0;
++}
++
++extern "C" int capset(cap_user_header_t, const cap_user_data_t) { return 0; }
++
++// ---------------------------------------------------------------------------
++// Privileged operations that cannot work inside an app sandbox: pretend.
++// ---------------------------------------------------------------------------
++extern "C" int mount(const char*, const char*, const char*, unsigned long, const void*) {
++  return 0;
++}
++extern "C" int umount2(const char*, int) { return 0; }
++extern "C" int chroot(const char*) { return 0; }
++extern "C" int swapon(const char*, int) { return 0; }
++extern "C" int acct(const char*) { return 0; }
++extern "C" int setns(int, int) { return 0; }
++
++extern "C" int unshare(int flags) {
++  const int kNamespaces = CLONE_NEWNS | CLONE_NEWUSER | CLONE_NEWNET | CLONE_NEWPID |
++                          CLONE_NEWUTS | CLONE_NEWIPC | CLONE_NEWCGROUP;
++  flags &= ~kNamespaces;
++  return flags == 0 ? 0 : __twoyi_sys_unshare(flags);
++}
++
++extern "C" int prctl(int option, ...) {
++  va_list ap;
++  va_start(ap, option);
++  unsigned long a2 = va_arg(ap, unsigned long);
++  unsigned long a3 = va_arg(ap, unsigned long);
++  unsigned long a4 = va_arg(ap, unsigned long);
++  unsigned long a5 = va_arg(ap, unsigned long);
++  va_end(ap);
++  switch (option) {
++    case PR_CAPBSET_READ:
++      return 1;
++    case PR_CAPBSET_DROP:
++    case PR_SET_SECUREBITS:
++    case PR_SET_KEEPCAPS:
++    case PR_SET_SECCOMP:  // the host app already runs under the host filter
++      return 0;
++    case PR_GET_SECUREBITS:
++    case PR_GET_KEEPCAPS:
++      return 0;
++    case PR_CAP_AMBIENT:
++      return 0;
++    default:
++      return __twoyi_sys_prctl(option, a2, a3, a4, a5);
++  }
++}
++
++static int lenient(int rc) {
++  if (rc == -1 && (errno == EPERM || errno == EACCES)) {
++    errno = 0;
++    return 0;
++  }
++  return rc;
++}
++
++extern "C" int setrlimit(int resource, const struct rlimit* rl) {
++  return lenient(__twoyi_sys_setrlimit(resource, rl));
++}
++__strong_alias(setrlimit64, setrlimit);
++
++extern "C" int prlimit64(pid_t pid, int resource, const struct rlimit64* nl, struct rlimit64* ol) {
++  return lenient(__twoyi_sys_prlimit64(pid, resource, nl, ol));
++}
++__strong_alias(prlimit, prlimit64);
++
++extern "C" int sched_setscheduler(pid_t pid, int policy, const struct sched_param* param) {
++  return lenient(__twoyi_sys_sched_setscheduler(pid, policy, param));
++}
++
++extern "C" int setpriority(int which, id_t who, int prio) {
++  return lenient(__twoyi_sys_setpriority(which, who, prio));
++}
++
++// ---------------------------------------------------------------------------
++// Userspace binder (libvbinder.so / libvhwbinder.so from the twoyi ROM).
++// ---------------------------------------------------------------------------
++extern "C" void* __loader_dlopen(const char*, int, const void*) __attribute__((weak));
++extern "C" void* __loader_dlsym(void*, const char*, const void*) __attribute__((weak));
++
++namespace {
++struct VBinder {
++  const char* lib;
++  const char* prefix;  // "" or "hw_"
++  bool tried;
++  int (*open)(const char*, int);
++  int (*ioctl)(int, unsigned long, void*);
++  void* (*mmap)(void*, size_t, int, int, int, off_t);
++  int (*driver_main)(int, char**);
++};
++VBinder g_vbinder[2] = {
++    {"/system/lib64/libvbinder.so", "", false, nullptr, nullptr, nullptr, nullptr},
++    {"/system/lib64/libvhwbinder.so", "hw_", false, nullptr, nullptr, nullptr, nullptr},
++};
++constexpr int kMaxBinderFd = 4096;
++// What an fd is, for the fds we emulate.
++constexpr uint8_t kFdBinder = 1;    // /dev/binder, /dev/vndbinder
++constexpr uint8_t kFdHwBinder = 2;  // /dev/hwbinder
++constexpr uint8_t kFdInput = 3;     // /dev/input/* served by the app
++uint8_t g_fd_kind[kMaxBinderFd];
++
++struct TwoyiInputDeviceInfo {
++  char name[80];
++  int32_t driver_version;
++  struct input_id id;
++  char physical_location[80];
++  char unique_id[80];
++  uint8_t key_bitmask[(KEY_MAX + 1) / 8];
++  uint8_t abs_bitmask[(ABS_MAX + 1) / 8];
++  uint8_t rel_bitmask[(REL_MAX + 1) / 8];
++  uint8_t sw_bitmask[(SW_MAX + 1) / 8];
++  uint8_t led_bitmask[(LED_MAX + 1) / 8];
++  uint8_t ff_bitmask[(FF_MAX + 1) / 8];
++  uint8_t prop_bitmask[(INPUT_PROP_MAX + 1) / 8];
++  uint32_t abs_max[ABS_CNT];
++  uint32_t abs_min[ABS_CNT];
++};
++static_assert(sizeof(TwoyiInputDeviceInfo) == 896, "must match app/rs/src/input.rs");
++
++TwoyiInputDeviceInfo* g_input_info[kMaxBinderFd];  // for kFdInput
++}  // namespace
++
++static int input_ioctl(TwoyiInputDeviceInfo* info, unsigned int req, void* arg);
++
++static bool is_binder_fd(int fd) {
++  return fd >= 0 && fd < kMaxBinderFd && (g_fd_kind[fd] == kFdBinder || g_fd_kind[fd] == kFdHwBinder);
++}
++
++static VBinder* vbinder(int kind) {
++  VBinder* vb = &g_vbinder[kind];
++  if (!vb->tried) {
++    vb->tried = true;
++    if (__loader_dlopen == nullptr || __loader_dlsym == nullptr) return vb;
++    void* h = __loader_dlopen(vb->lib, RTLD_NOW | RTLD_GLOBAL,
++                              reinterpret_cast<const void*>(&vbinder));
++    if (h == nullptr) return vb;
++    char name[64];
++    auto sym = [&](const char* base) {
++      strlcpy(name, vb->prefix, sizeof(name));
++      strlcat(name, base, sizeof(name));
++      return __loader_dlsym(h, name, reinterpret_cast<const void*>(&vbinder));
++    };
++    vb->open = reinterpret_cast<decltype(vb->open)>(sym("virtual_binder_open"));
++    vb->ioctl = reinterpret_cast<decltype(vb->ioctl)>(sym("virtual_binder_ioctl"));
++    vb->mmap = reinterpret_cast<decltype(vb->mmap)>(sym("virtual_binder_mmap"));
++    vb->driver_main = reinterpret_cast<decltype(vb->driver_main)>(sym("virtual_binder_driver_main"));
++  }
++  return vb;
++}
++
++static int binder_kind(const char* path) {
++  if (strcmp(path, "/dev/binder") == 0 || strcmp(path, "/dev/vndbinder") == 0) return 1;
++  if (strcmp(path, "/dev/hwbinder") == 0) return 2;
++  return 0;
++}
++
++// Called by servicemanager (kind 1), vndservicemanager (kind 1) and
++// hwservicemanager (kind 2) before they open their device: starts the
++// userspace binder driver inside that process.
++extern "C" int android_twoyi_binder_driver_main(int kind, int argc, char** argv) {
++  if (kind != 1 && kind != 2) return set_errno(EINVAL);
++  VBinder* vb = vbinder(kind - 1);
++  if (vb->driver_main == nullptr) return set_errno(ENOSYS);
++  return vb->driver_main(argc, argv);
++}
++
++static int open_binder(int kind, const char* path, int flags) {
++  VBinder* vb = vbinder(kind - 1);
++  if (vb->open == nullptr) return set_errno(ENODEV);
++  int fd = vb->open(path, flags);
++  if (fd >= 0 && fd < kMaxBinderFd) g_fd_kind[fd] = kind;
++  return fd;
++}
++
++extern "C" int __ioctl(int fd, int request, void* arg) {
++  if (is_binder_fd(fd)) {
++    VBinder* vb = &g_vbinder[g_fd_kind[fd] - 1];
++    if (vb->ioctl != nullptr) return vb->ioctl(fd, static_cast<unsigned int>(request), arg);
++  } else if (fd >= 0 && fd < kMaxBinderFd && g_fd_kind[fd] == kFdInput) {
++    return input_ioctl(g_input_info[fd], static_cast<unsigned int>(request), arg);
++  }
++  return __twoyi_sys_ioctl(fd, request, arg);
++}
++
++extern "C" void* mmap64(void* addr, size_t size, int prot, int flags, int fd, off64_t offset) {
++  if (is_binder_fd(fd)) {
++    VBinder* vb = &g_vbinder[g_fd_kind[fd] - 1];
++    if (vb->mmap != nullptr) return vb->mmap(addr, size, prot, flags, fd, offset);
++  }
++  return __twoyi_sys_mmap(addr, size, prot, flags, fd, offset);
++}
++__strong_alias(mmap, mmap64);
++
++extern "C" int __close(int fd) {
++  if (fd >= 0 && fd < kMaxBinderFd && g_fd_kind[fd] != 0) {
++    if (g_fd_kind[fd] == kFdInput && g_input_info[fd] != nullptr) {
++      munmap(g_input_info[fd], sizeof(*g_input_info[fd]));
++      g_input_info[fd] = nullptr;
++    }
++    g_fd_kind[fd] = 0;
++  }
++  return __twoyi_sys_close(fd);
++}
++
++// ---------------------------------------------------------------------------
++// Input devices. The twoyi app serves the touch screen and keys as unix
++// sockets in TWOYI_ROOT/dev/input: a device_info header (layout shared
++// with app/rs/src/input.rs) followed by a stream of struct input_event.
++// The evdev ioctls EventHub needs are answered from the header.
++// ---------------------------------------------------------------------------
++
++static bool any_bit(const uint8_t* bits, size_t n) {
++  for (size_t i = 0; i < n; ++i) {
++    if (bits[i]) return true;
++  }
++  return false;
++}
++
++static int open_input_socket(const char* host, int flags) {
++  int fd = socket(AF_UNIX, SOCK_STREAM | ((flags & O_CLOEXEC) ? SOCK_CLOEXEC : 0), 0);
++  if (fd < 0) return -1;
++  if (fd >= kMaxBinderFd) {
++    __twoyi_sys_close(fd);
++    return set_errno(EMFILE);
++  }
++  struct sockaddr_un addr = {};
++  addr.sun_family = AF_UNIX;
++  strlcpy(addr.sun_path, host, sizeof(addr.sun_path));
++  if (__twoyi_sys_connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) != 0) {
++    ErrnoRestorer errno_restorer;
++    __twoyi_sys_close(fd);
++    return -1;
++  }
++  void* mem = __twoyi_sys_mmap(nullptr, sizeof(TwoyiInputDeviceInfo), PROT_READ | PROT_WRITE,
++                               MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++  if (mem == MAP_FAILED) {
++    ErrnoRestorer errno_restorer;
++    __twoyi_sys_close(fd);
++    return -1;
++  }
++  char* p = static_cast<char*>(mem);
++  size_t got = 0;
++  while (got < sizeof(TwoyiInputDeviceInfo)) {
++    ssize_t n = read(fd, p + got, sizeof(TwoyiInputDeviceInfo) - got);
++    if (n <= 0) {
++      if (n < 0 && errno == EINTR) continue;
++      munmap(mem, sizeof(TwoyiInputDeviceInfo));
++      __twoyi_sys_close(fd);
++      return set_errno(EIO);
++    }
++    got += n;
++  }
++  if (flags & O_NONBLOCK) fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
++  g_input_info[fd] = static_cast<TwoyiInputDeviceInfo*>(mem);
++  g_fd_kind[fd] = kFdInput;
++  return fd;
++}
++
++static int copy_out(void* arg, size_t size, const void* src, size_t len) {
++  size_t n = len < size ? len : size;
++  memcpy(arg, src, n);
++  return n;
++}
++
++static int input_ioctl(TwoyiInputDeviceInfo* info, unsigned int req, void* arg) {
++  if (_IOC_TYPE(req) != 'E') return set_errno(ENOTTY);
++  unsigned nr = _IOC_NR(req);
++  size_t size = _IOC_SIZE(req);
++  if (_IOC_DIR(req) == _IOC_READ) {
++    if (nr >= _IOC_NR(EVIOCGBIT(0, 0)) && nr < _IOC_NR(EVIOCGBIT(EV_MAX + 1, 0))) {
++      unsigned ev = nr - _IOC_NR(EVIOCGBIT(0, 0));
++      memset(arg, 0, size);
++      switch (ev) {
++        case 0: {
++          uint8_t types[(EV_MAX + 1) / 8] = {};
++          auto set = [&](int t) { types[t / 8] |= 1 << (t % 8); };
++          set(EV_SYN);
++          if (any_bit(info->key_bitmask, sizeof(info->key_bitmask))) set(EV_KEY);
++          if (any_bit(info->rel_bitmask, sizeof(info->rel_bitmask))) set(EV_REL);
++          if (any_bit(info->abs_bitmask, sizeof(info->abs_bitmask))) set(EV_ABS);
++          if (any_bit(info->sw_bitmask, sizeof(info->sw_bitmask))) set(EV_SW);
++          if (any_bit(info->led_bitmask, sizeof(info->led_bitmask))) set(EV_LED);
++          if (any_bit(info->ff_bitmask, sizeof(info->ff_bitmask))) set(EV_FF);
++          return copy_out(arg, size, types, sizeof(types));
++        }
++        case EV_KEY: return copy_out(arg, size, info->key_bitmask, sizeof(info->key_bitmask));
++        case EV_REL: return copy_out(arg, size, info->rel_bitmask, sizeof(info->rel_bitmask));
++        case EV_ABS: return copy_out(arg, size, info->abs_bitmask, sizeof(info->abs_bitmask));
++        case EV_SW: return copy_out(arg, size, info->sw_bitmask, sizeof(info->sw_bitmask));
++        case EV_LED: return copy_out(arg, size, info->led_bitmask, sizeof(info->led_bitmask));
++        case EV_FF: return copy_out(arg, size, info->ff_bitmask, sizeof(info->ff_bitmask));
++        default: return size;
++      }
++    }
++    if (nr >= _IOC_NR(EVIOCGABS(0)) && nr < _IOC_NR(EVIOCGABS(ABS_CNT))) {
++      unsigned axis = nr - _IOC_NR(EVIOCGABS(0));
++      struct input_absinfo abs = {};
++      abs.minimum = static_cast<int32_t>(info->abs_min[axis]);
++      abs.maximum = static_cast<int32_t>(info->abs_max[axis]);
++      copy_out(arg, size, &abs, sizeof(abs));
++      return 0;
++    }
++    switch (nr) {
++      case _IOC_NR(EVIOCGVERSION):
++        *static_cast<int*>(arg) = EV_VERSION;
++        return 0;
++      case _IOC_NR(EVIOCGID):
++        memcpy(arg, &info->id, sizeof(info->id));
++        return 0;
++      case _IOC_NR(EVIOCGEFFECTS):
++        *static_cast<int*>(arg) = 0;
++        return 0;
++      case _IOC_NR(EVIOCGNAME(0)):
++        return copy_out(arg, size, info->name, strnlen(info->name, sizeof(info->name) - 1) + 1);
++      case _IOC_NR(EVIOCGPHYS(0)):
++        return copy_out(arg, size, info->physical_location,
++                        strnlen(info->physical_location, sizeof(info->physical_location) - 1) + 1);
++      case _IOC_NR(EVIOCGUNIQ(0)):
++        return copy_out(arg, size, info->unique_id,
++                        strnlen(info->unique_id, sizeof(info->unique_id) - 1) + 1);
++      case _IOC_NR(EVIOCGPROP(0)):
++        memset(arg, 0, size);
++        return copy_out(arg, size, info->prop_bitmask, sizeof(info->prop_bitmask));
++      case _IOC_NR(EVIOCGKEY(0)):
++      case _IOC_NR(EVIOCGLED(0)):
++      case _IOC_NR(EVIOCGSND(0)):
++      case _IOC_NR(EVIOCGSW(0)):
++        memset(arg, 0, size);
++        return size;
++      default:
++        return set_errno(EINVAL);
++    }
++  }
++  // Writes (clock id, grab, masks, force feedback...) are accepted and ignored.
++  return 0;
++}
++
++// ---------------------------------------------------------------------------
++// /proc/<pid>/maps: strip TWOYI_ROOT so ART, libunwind & co. see guest paths.
++// ---------------------------------------------------------------------------
++static bool is_maps_path(const char* p) {
++  if (strncmp(p, "/proc/", 6) != 0) return false;
++  const char* tail = strrchr(p, '/');
++  return strcmp(tail, "/maps") == 0 || strcmp(tail, "/smaps") == 0;
++}
++
++static int open_filtered_maps(const char* path, int flags) {
++  int src = __twoyi_sys_openat(AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
++  if (src < 0) return -1;
++  int out = syscall(__NR_memfd_create, "twoyi-maps", (flags & O_CLOEXEC) ? MFD_CLOEXEC : 0);
++  if (out < 0) {
++    // Old host kernel: give the unfiltered file.
++    if (!(flags & O_CLOEXEC)) fcntl(src, F_SETFD, 0);
++    return src;
++  }
++  char in[8192];
++  char pending[kRootLen];  // bytes that might be the start of TWOYI_ROOT
++  size_t npending = 0;
++  ssize_t n;
++  while ((n = read(src, in, sizeof(in))) > 0) {
++    char obuf[sizeof(in) + kRootLen];
++    size_t o = 0;
++    for (ssize_t i = 0; i < n; ++i) {
++      pending[npending++] = in[i];
++      if (memcmp(pending, TWOYI_ROOT, npending) != 0) {
++        memcpy(obuf + o, pending, npending);
++        o += npending;
++        npending = 0;
++      } else if (npending == kRootLen) {
++        npending = 0;  // drop the prefix
++      }
++    }
++    if (o) write(out, obuf, o);
++  }
++  if (npending) write(out, pending, npending);
++  __twoyi_sys_close(src);
++  lseek(out, 0, SEEK_SET);
++  return out;
++}
++
++// ---------------------------------------------------------------------------
++// Path syscalls.
++// ---------------------------------------------------------------------------
++extern "C" int __openat(int dirfd, const char* path, int flags, mode_t mode) {
++  if (path != nullptr && path[0] == '/') {
++    if (int kind = binder_kind(path)) return open_binder(kind, path, flags);
++    if (is_maps_path(path)) return open_filtered_maps(path, flags);
++    if (is_self_exe(path) && guest_execfn() != nullptr) {
++      char buf[kPathMax];
++      const char* h = to_host(guest_execfn(), buf, sizeof(buf));
++      if (h == nullptr) return -1;
++      return __twoyi_sys_openat(AT_FDCWD, h, flags, mode);
++    }
++  }
++  TO_HOST(h, path);
++  if (path != nullptr && starts_with(path, "/dev/input/")) {
++    struct stat st;
++    if (__twoyi_sys_fstatat64(AT_FDCWD, h, &st, 0) == 0 && S_ISSOCK(st.st_mode)) {
++      return open_input_socket(h, flags);
++    }
++  }
++  return __twoyi_sys_openat(dirfd, h, flags, mode);
++}
++
++extern "C" int __faccessat(int dirfd, const char* path, int mode) {
++  TO_HOST(h, path);
++  return __twoyi_sys_faccessat(dirfd, h, mode);
++}
++
++extern "C" int __fchmodat(int dirfd, const char* path, mode_t mode) {
++  TO_HOST(h, path);
++  return __twoyi_sys_fchmodat(dirfd, h, mode);
++}
++
++extern "C" int fchownat(int dirfd, const char* path, uid_t, gid_t, int flags) {
++  TO_HOST(h, path);
++  struct stat st;
++  // Ownership is virtual; only report errors for missing files.
++  return __twoyi_sys_fstatat64(dirfd, h, &st, flags & (AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH));
++}
++
++extern "C" int fchown(int fd, uid_t, gid_t) {
++  return fcntl(fd, F_GETFD) == -1 ? -1 : 0;
++}
++
++extern "C" int fstatat(int dirfd, const char* path, struct stat* st, int flags) {
++  if (path != nullptr && is_self_exe(path) && guest_execfn() != nullptr) {
++    char buf[kPathMax];
++    const char* h = to_host(guest_execfn(), buf, sizeof(buf));
++    if (h == nullptr) return -1;
++    return __twoyi_sys_fstatat64(AT_FDCWD, h, st, flags);
++  }
++  TO_HOST(h, path);
++  return __twoyi_sys_fstatat64(dirfd, h, st, flags);
++}
++__strong_alias(fstatat64, fstatat);
++
++extern "C" int statx(int dirfd, const char* path, int flags, unsigned mask, struct statx* st) {
++  TO_HOST(h, path);
++  return __twoyi_sys_statx(dirfd, h, flags, mask, st);
++}
++
++extern "C" int linkat(int olddir, const char* oldpath, int newdir, const char* newpath, int flags) {
++  TO_HOST(o, oldpath);
++  TO_HOST(n, newpath);
++  return __twoyi_sys_linkat(olddir, o, newdir, n, flags);
++}
++
++extern "C" int mkdirat(int dirfd, const char* path, mode_t mode) {
++  TO_HOST(h, path);
++  return __twoyi_sys_mkdirat(dirfd, h, mode);
++}
++
++extern "C" int mknodat(int dirfd, const char* path, mode_t mode, dev_t dev) {
++  TO_HOST(h, path);
++  if (S_ISCHR(mode) || S_ISBLK(mode)) {
++    // Device nodes are not allowed in the sandbox; leave a placeholder file.
++    int fd = __twoyi_sys_openat(dirfd, h, O_WRONLY | O_CREAT | O_CLOEXEC, mode & 07777);
++    if (fd < 0) return -1;
++    __twoyi_sys_close(fd);
++    return 0;
++  }
++  return __twoyi_sys_mknodat(dirfd, h, mode, dev);
++}
++
++extern "C" ssize_t readlinkat(int dirfd, const char* path, char* buf, size_t size) {
++  char tmp[kPathMax];
++  ssize_t n;
++  if (path != nullptr && is_self_exe(path)) {
++    n = __twoyi_sys_readlinkat(dirfd, path, tmp, sizeof(tmp) - 1);
++    if (n >= 0) {
++      tmp[n] = '\0';
++      if (!in_rootfs(tmp) && guest_execfn() != nullptr) {
++        // We are running through the loader: report the guest program.
++        n = strlcpy(tmp, guest_execfn(), sizeof(tmp));
++      }
++    }
++  } else {
++    TO_HOST(h, path);
++    n = __twoyi_sys_readlinkat(dirfd, h, tmp, sizeof(tmp) - 1);
++  }
++  if (n < 0) return n;
++  tmp[n] = '\0';
++  n = to_guest_inplace(tmp, n);
++  if (static_cast<size_t>(n) > size) n = size;
++  memcpy(buf, tmp, n);
++  return n;
++}
++
++extern "C" int renameat(int olddir, const char* oldpath, int newdir, const char* newpath) {
++  TO_HOST(o, oldpath);
++  TO_HOST(n, newpath);
++  return __twoyi_sys_renameat(olddir, o, newdir, n);
++}
++
++extern "C" int renameat2(int olddir, const char* oldpath, int newdir, const char* newpath,
++                         unsigned flags) {
++  TO_HOST(o, oldpath);
++  TO_HOST(n, newpath);
++  return __twoyi_sys_renameat2(olddir, o, newdir, n, flags);
++}
++
++extern "C" int symlinkat(const char* target, int dirfd, const char* path) {
++  // Absolute targets are resolved by the host kernel, so they must point
++  // into the rootfs; readlink() strips the prefix again.
++  TO_HOST(t, target);
++  TO_HOST(h, path);
++  return __twoyi_sys_symlinkat(t, dirfd, h);
++}
++
++extern "C" int unlinkat(int dirfd, const char* path, int flags) {
++  TO_HOST(h, path);
++  return __twoyi_sys_unlinkat(dirfd, h, flags);
++}
++
++extern "C" int utimensat(int dirfd, const char* path, const struct timespec times[2], int flags) {
++  TO_HOST(h, path);
++  return __twoyi_sys_utimensat(dirfd, h, times, flags);
++}
++
++extern "C" int truncate(const char* path, off_t length) {
++  TO_HOST(h, path);
++  return __twoyi_sys_truncate(h, length);
++}
++__strong_alias(truncate64, truncate);
++
++extern "C" int __statfs(const char* path, struct statfs* st) {
++  TO_HOST(h, path);
++  return __twoyi_sys_statfs(h, st);
++}
++
++extern "C" int chdir(const char* path) {
++  TO_HOST(h, path);
++  return __twoyi_sys_chdir(h);
++}
++
++extern "C" int __getcwd(char* buf, size_t size) {
++  char tmp[kPathMax];
++  int rc = __twoyi_sys_getcwd(tmp, sizeof(tmp));
++  if (rc < 0) return rc;
++  size_t n = to_guest_inplace(tmp, strlen(tmp));
++  if (n + 1 > size) return set_errno(ERANGE);
++  memcpy(buf, tmp, n + 1);
++  return n + 1;
++}
++
++extern "C" int setxattr(const char* path, const char* name, const void* v, size_t s, int f) {
++  if (starts_with(name, "security.")) return 0;  // no SELinux labels in the sandbox
++  TO_HOST(h, path);
++  return __twoyi_sys_setxattr(h, name, v, s, f);
++}
++
++extern "C" int lsetxattr(const char* path, const char* name, const void* v, size_t s, int f) {
++  if (starts_with(name, "security.")) return 0;
++  TO_HOST(h, path);
++  return __twoyi_sys_lsetxattr(h, name, v, s, f);
++}
++
++extern "C" ssize_t getxattr(const char* path, const char* name, void* v, size_t s) {
++  TO_HOST(h, path);
++  return __twoyi_sys_getxattr(h, name, v, s);
++}
++
++extern "C" ssize_t lgetxattr(const char* path, const char* name, void* v, size_t s) {
++  TO_HOST(h, path);
++  return __twoyi_sys_lgetxattr(h, name, v, s);
++}
++
++extern "C" ssize_t listxattr(const char* path, char* list, size_t s) {
++  TO_HOST(h, path);
++  return __twoyi_sys_listxattr(h, list, s);
++}
++
++extern "C" ssize_t llistxattr(const char* path, char* list, size_t s) {
++  TO_HOST(h, path);
++  return __twoyi_sys_llistxattr(h, list, s);
++}
++
++extern "C" int removexattr(const char* path, const char* name) {
++  TO_HOST(h, path);
++  return __twoyi_sys_removexattr(h, name);
++}
++
++extern "C" int lremovexattr(const char* path, const char* name) {
++  TO_HOST(h, path);
++  return __twoyi_sys_lremovexattr(h, name);
++}
++
++extern "C" int inotify_add_watch(int fd, const char* path, uint32_t mask) {
++  TO_HOST(h, path);
++  return __twoyi_sys_inotify_add_watch(fd, h, mask);
++}
++
++// ---------------------------------------------------------------------------
++// Unix sockets with filesystem names.
++// ---------------------------------------------------------------------------
++static const struct sockaddr* translate_sockaddr(const struct sockaddr* addr, socklen_t* len,
++                                                 struct sockaddr_un* tmp) {
++  if (addr == nullptr || addr->sa_family != AF_UNIX) return addr;
++  const struct sockaddr_un* un = reinterpret_cast<const struct sockaddr_un*>(addr);
++  size_t path_len = *len - offsetof(struct sockaddr_un, sun_path);
++  if (*len <= offsetof(struct sockaddr_un, sun_path) || un->sun_path[0] != '/') return addr;
++  char path[sizeof(un->sun_path) + 1] = {};
++  memcpy(path, un->sun_path, path_len < sizeof(un->sun_path) ? path_len : sizeof(un->sun_path));
++  char buf[kPathMax];
++  const char* h = to_host(path, buf, sizeof(buf));
++  if (h == nullptr || h == path) return addr;
++  size_t n = strlen(h);
++  if (n >= sizeof(tmp->sun_path)) {
++    errno = ENAMETOOLONG;
++    return nullptr;
++  }
++  memset(tmp, 0, sizeof(*tmp));
++  tmp->sun_family = AF_UNIX;
++  memcpy(tmp->sun_path, h, n + 1);
++  *len = offsetof(struct sockaddr_un, sun_path) + n + 1;
++  return reinterpret_cast<const struct sockaddr*>(tmp);
++}
++
++static void untranslate_sockaddr(struct sockaddr* addr, socklen_t* len, int rc) {
++  if (rc != 0 || addr == nullptr || len == nullptr || addr->sa_family != AF_UNIX) return;
++  struct sockaddr_un* un = reinterpret_cast<struct sockaddr_un*>(addr);
++  if (*len <= offsetof(struct sockaddr_un, sun_path) || un->sun_path[0] != '/') return;
++  size_t n = strnlen(un->sun_path, sizeof(un->sun_path) - 1);
++  n = to_guest_inplace(un->sun_path, n);
++  *len = offsetof(struct sockaddr_un, sun_path) + n + 1;
++}
++
++extern "C" int bind(int fd, const struct sockaddr* addr, socklen_t len) {
++  struct sockaddr_un tmp;
++  const struct sockaddr* a = translate_sockaddr(addr, &len, &tmp);
++  if (a == nullptr) return -1;
++  return __twoyi_sys_bind(fd, a, len);
++}
++
++extern "C" int __connect(int fd, const struct sockaddr* addr, socklen_t len) {
++  struct sockaddr_un tmp;
++  const struct sockaddr* a = translate_sockaddr(addr, &len, &tmp);
++  if (a == nullptr) return -1;
++  return __twoyi_sys_connect(fd, a, len);
++}
++
++extern "C" int getsockname(int fd, struct sockaddr* addr, socklen_t* len) {
++  int rc = __twoyi_sys_getsockname(fd, addr, len);
++  untranslate_sockaddr(addr, len, rc);
++  return rc;
++}
++
++extern "C" int getpeername(int fd, struct sockaddr* addr, socklen_t* len) {
++  int rc = __twoyi_sys_getpeername(fd, addr, len);
++  untranslate_sockaddr(addr, len, rc);
++  return rc;
++}
++
++extern "C" int getsockopt(int fd, int level, int name, void* val, socklen_t* len) {
++  int rc = __twoyi_sys_getsockopt(fd, level, name, val, len);
++  if (rc == 0 && level == SOL_SOCKET && name == SO_PEERCRED && val != nullptr &&
++      *len >= sizeof(struct ucred)) {
++    struct ucred* cr = static_cast<struct ucred*>(val);
++    uid_t uid = 0;
++    gid_t gid = 0;
++    if (!lookup_peer_creds(cr->pid, &uid, &gid)) {
++      // A peer that never changed its credentials runs as guest root, unless
++      // it is a host process (another uid).
++      if (cr->uid != __twoyi_sys_getuid()) return rc;
++    }
++    cr->uid = uid;
++    cr->gid = gid;
++  }
++  return rc;
++}
++
++// ---------------------------------------------------------------------------
++// execve through the loader.
++// ---------------------------------------------------------------------------
++static char g_loader[kPathMax];
++
++static const char* loader_path(char* const* envp) {
++  const char* l = env_lookup(envp, "TYLOADER");
++  if (l != nullptr && l[0] == '/') return l;
++  if (g_loader[0] == '\0') {
++    const char* mine = env_lookup(environ, "TYLOADER");
++    strlcpy(g_loader, (mine != nullptr && mine[0] == '/') ? mine : TWOYI_DEFAULT_LOADER,
++            sizeof(g_loader));
++  }
++  return g_loader;
++}
++
++extern "C" int execve(const char* path, char* const argv[], char* const envp[]) {
++  if (path == nullptr) return set_errno(EFAULT);
++
++  char exe_buf[kPathMax];
++  const char* guest = path;
++  if (is_self_exe(path) && guest_execfn() != nullptr) guest = guest_execfn();
++  const char* host = to_host(guest, exe_buf, sizeof(exe_buf));
++  if (host == nullptr) return -1;
++
++  // Report the errors the kernel would (execvp relies on them).
++  struct stat st;
++  if (__twoyi_sys_fstatat64(AT_FDCWD, host, &st, 0) != 0) return -1;
++  if (S_ISDIR(st.st_mode)) return set_errno(EACCES);
++  if (__twoyi_sys_faccessat(AT_FDCWD, host, X_OK) != 0) return -1;
++
++  const char* loader = loader_path(envp);
++  if (__twoyi_sys_faccessat(AT_FDCWD, loader, X_OK) != 0) {
++    // No loader (e.g. a host tool running inside the rootfs): plain exec.
++    return __twoyi_sys_execve(host, argv, envp);
++  }
++
++  size_t argc = 0, envc = 0;
++  while (argv != nullptr && argv[argc] != nullptr) ++argc;
++  while (envp != nullptr && envp[envc] != nullptr) ++envc;
++
++  // New argv: loader -T <host exe> <guest exe> argv...
++  // New envp: envp minus our variables, plus TYLOADER and TWOYI_CREDS.
++  size_t vec_bytes = (argc + 5 + envc + 3) * sizeof(char*);
++  size_t total = vec_bytes + kPathMax + 1024;
++  void* mem = __twoyi_sys_mmap(nullptr, total, PROT_READ | PROT_WRITE,
++                               MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++  if (mem == MAP_FAILED) return -1;
++  char** nargv = static_cast<char**>(mem);
++  char** nenvp = nargv + argc + 5;
++  char* loader_env = reinterpret_cast<char*>(mem) + vec_bytes;
++  char* creds_env = loader_env + kPathMax;
++
++  size_t i = 0;
++  nargv[i++] = const_cast<char*>(loader);
++  nargv[i++] = const_cast<char*>("-T");
++  nargv[i++] = const_cast<char*>(host);
++  nargv[i++] = const_cast<char*>(guest);
++  if (argc == 0) {
++    nargv[i++] = const_cast<char*>(guest);
++  } else {
++    for (size_t a = 0; a < argc; ++a) nargv[i++] = argv[a];
++  }
++  nargv[i] = nullptr;
++
++  size_t e = 0;
++  for (size_t k = 0; k < envc; ++k) {
++    if (starts_with(envp[k], "TYLOADER=") || starts_with(envp[k], "TWOYI_CREDS=")) continue;
++    nenvp[e++] = envp[k];
++  }
++  strlcpy(loader_env, "TYLOADER=", kPathMax);
++  strlcat(loader_env, loader, kPathMax);
++  nenvp[e++] = loader_env;
++  format_creds_env(creds_env);
++  nenvp[e++] = creds_env;
++  nenvp[e] = nullptr;
++
++  int rc = __twoyi_sys_execve(loader, nargv, nenvp);
++  {
++    ErrnoRestorer errno_restorer;
++    munmap(mem, total);
++  }
++  return rc;
++}
+diff --git a/libc/libc.map.txt b/libc/libc.map.txt
+index c31e306..432dd00 100644
+--- a/libc/libc.map.txt
++++ b/libc/libc.map.txt
+@@ -1777,4 +1777,5 @@ LIBC_PLATFORM {
+     android_net_res_stats_aggregate;
+     android_net_res_stats_get_usable_servers;
+     android_reset_stack_guards;
++    android_twoyi_binder_driver_main;
+ } LIBC_Q;
+-- 
+2.43.0
+

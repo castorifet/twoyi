@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: twoyi <twoyi@localhost>
+Date: Thu, 17 Dec 2026 11:00:19 +0000
+Subject: [PATCH] hwservicemanager: host the twoyi userspace hwbinder driver
+
+Part of the twoyi Android 12 guest ROM (rom/ in the twoyi repository).
+---
+ service.cpp | 25 +++++++++++++++++++++++++
+ 1 file changed, 25 insertions(+)
+
+diff --git a/service.cpp b/service.cpp
+index 3fc1391..a2b7bb5 100644
+--- a/service.cpp
++++ b/service.cpp
+@@ -18,7 +18,9 @@
+ 
+ #include <utils/Log.h>
+ 
++#include <dlfcn.h>
+ #include <inttypes.h>
++#include <stdlib.h>
+ #include <unistd.h>
+ #include <sys/timerfd.h>
+ 
+@@ -138,7 +140,24 @@ private:
+     sp<ServiceManager> mManager;
+ };
+ 
++
++// twoyi: there is no kernel binder in the app sandbox. The service manager
++// process hosts the userspace binder driver (libvbinder.so, reached through
++// bionic) that every other process connects to.
++static bool twoyiStartBinderDriver(int kind, int argc, char** argv) {
++    if (getenv("TYLOADER") == nullptr) return false;
++    using DriverMain = int (*)(int, int, char**);
++    auto driverMain = reinterpret_cast<DriverMain>(
++            dlsym(RTLD_DEFAULT, "android_twoyi_binder_driver_main"));
++    if (driverMain == nullptr) {
++        LOG_ALWAYS_FATAL("twoyi: bionic has no android_twoyi_binder_driver_main");
++    }
++    driverMain(kind, argc, argv);
++    return true;
++}
++
+ int main() {
++    const bool twoyi = twoyiStartBinderDriver(2, 0, nullptr);
+     // If hwservicemanager crashes, the system may be unstable and hard to debug. This is both why
+     // we log this and why we care about this at all.
+     setProcessHidlReturnRestriction(HidlReturnRestriction::ERROR_IF_UNCHECKED);
+@@ -171,6 +190,12 @@ int main() {
+               "HAL services will not start!\n", rc);
+     }
+ 
++    if (twoyi) {
++        // See servicemanager: blocking loop instead of fd polling.
++        IPCThreadState::self()->joinThreadPool(true);
++        return 1;
++    }
++
+     sp<Looper> looper = Looper::prepare(0 /* opts */);
+ 
+     (void)HwBinderCallback::setupTo(looper);
+-- 
+2.43.0
+

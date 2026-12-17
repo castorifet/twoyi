@@ -1,0 +1,207 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: twoyi <twoyi@localhost>
+Date: Thu, 17 Dec 2026 11:00:20 +0000
+Subject: [PATCH] goldfish-opengl: twoyi socket transport and ashmem gralloc
+
+Part of the twoyi Android 12 guest ROM (rom/ in the twoyi repository).
+---
+ shared/OpenglCodecCommon/Android.mk          |  1 +
+ shared/OpenglCodecCommon/TwoyiUnixStream.cpp | 45 ++++++++++++++++++++
+ shared/OpenglCodecCommon/TwoyiUnixStream.h   | 23 ++++++++++
+ system/OpenglSystemCommon/HostConnection.cpp | 37 ++++++++++++----
+ system/gralloc/Android.mk                    |  8 +++-
+ 5 files changed, 105 insertions(+), 9 deletions(-)
+ create mode 100644 shared/OpenglCodecCommon/TwoyiUnixStream.cpp
+ create mode 100644 shared/OpenglCodecCommon/TwoyiUnixStream.h
+
+diff --git a/shared/OpenglCodecCommon/Android.mk b/shared/OpenglCodecCommon/Android.mk
+index 46d3fda..1a1b26e 100644
+--- a/shared/OpenglCodecCommon/Android.mk
++++ b/shared/OpenglCodecCommon/Android.mk
+@@ -12,6 +12,7 @@ commonSources := \
+         IndexRangeCache.cpp \
+         SocketStream.cpp \
+         TcpStream.cpp \
++        TwoyiUnixStream.cpp \
+         auto_goldfish_dma_context.cpp \
+         etc.cpp \
+ 
+diff --git a/shared/OpenglCodecCommon/TwoyiUnixStream.cpp b/shared/OpenglCodecCommon/TwoyiUnixStream.cpp
+new file mode 100644
+index 0000000..5478e4f
+--- /dev/null
++++ b/shared/OpenglCodecCommon/TwoyiUnixStream.cpp
+@@ -0,0 +1,45 @@
++/*
++ * twoyi: renderControl/GLES stream over a unix socket.
++ */
++#include "TwoyiUnixStream.h"
++
++#include <errno.h>
++#include <string.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++#include <log/log.h>
++
++TwoyiUnixStream::TwoyiUnixStream(size_t bufSize) : SocketStream(bufSize) {}
++
++int TwoyiUnixStream::listen(unsigned short) {
++    errno = ENOTSUP;
++    return -1;
++}
++
++SocketStream* TwoyiUnixStream::accept() {
++    return nullptr;
++}
++
++int TwoyiUnixStream::connect(unsigned short) {
++    return connect(kDefaultPath);
++}
++
++int TwoyiUnixStream::connect(const char* path) {
++    int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
++    if (fd < 0) {
++        ALOGE("twoyi: socket() failed: %s", strerror(errno));
++        return -1;
++    }
++    struct sockaddr_un addr = {};
++    addr.sun_family = AF_UNIX;
++    strncpy(addr.sun_path, path, sizeof(addr.sun_path) - 1);
++    if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) < 0) {
++        ALOGE("twoyi: connect(%s) failed: %s", path, strerror(errno));
++        ::close(fd);
++        return -1;
++    }
++    m_sock = fd;
++    return 0;
++}
+diff --git a/shared/OpenglCodecCommon/TwoyiUnixStream.h b/shared/OpenglCodecCommon/TwoyiUnixStream.h
+new file mode 100644
+index 0000000..b9c461c
+--- /dev/null
++++ b/shared/OpenglCodecCommon/TwoyiUnixStream.h
+@@ -0,0 +1,23 @@
++/*
++ * twoyi: renderControl/GLES stream over the unix socket served by the
++ * host-side renderer (libOpenglRender.so in the twoyi app).
++ */
++#ifndef __TWOYI_UNIX_STREAM_H
++#define __TWOYI_UNIX_STREAM_H
++
++#include "SocketStream.h"
++
++class TwoyiUnixStream : public SocketStream {
++public:
++    explicit TwoyiUnixStream(size_t bufsize = 10000);
++    // Guest path of the renderer socket. bionic maps it into the rootfs,
++    // i.e. /data/data/io.twoyi/rootfs/opengles on the host.
++    static constexpr const char* kDefaultPath = "/opengles";
++
++    int listen(unsigned short port) override;
++    SocketStream* accept() override;
++    int connect(unsigned short port) override;
++    int connect(const char* path);
++};
++
++#endif
+diff --git a/system/OpenglSystemCommon/HostConnection.cpp b/system/OpenglSystemCommon/HostConnection.cpp
+index 8399f2a..683bd5e 100644
+--- a/system/OpenglSystemCommon/HostConnection.cpp
++++ b/system/OpenglSystemCommon/HostConnection.cpp
+@@ -75,6 +75,7 @@ using goldfish_vk::VkEncoder;
+ #include "ProcessPipe.h"
+ #include "QemuPipeStream.h"
+ #include "TcpStream.h"
++#include "TwoyiUnixStream.h"
+ #include "ThreadInfo.h"
+ #include <gralloc_cb_bp.h>
+ #include <unistd.h>
+@@ -101,6 +102,8 @@ using goldfish_vk::VkEncoder;
+ #define STREAM_BUFFER_SIZE  (4*1024*1024)
+ #define STREAM_PORT_NUM     22468
+ 
++static bool sUseTwoyiSocket = false;
++
+ static HostConnectionType getConnectionTypeFromProperty() {
+ #ifdef __Fuchsia__
+     return HOST_CONNECTION_ADDRESS_SPACE;
+@@ -119,6 +122,12 @@ static HostConnectionType getConnectionTypeFromProperty() {
+ 
+     if (!transportValue[0]) return HOST_CONNECTION_QEMU_PIPE;
+ 
++    // twoyi: same wire protocol as "tcp", over the twoyi renderer socket.
++    if (!strcmp("twoyi", transportValue)) {
++        sUseTwoyiSocket = true;
++        return HOST_CONNECTION_TCP;
++    }
++
+     if (!strcmp("tcp", transportValue)) return HOST_CONNECTION_TCP;
+     if (!strcmp("pipe", transportValue)) return HOST_CONNECTION_QEMU_PIPE;
+     if (!strcmp("virtio-gpu", transportValue)) return HOST_CONNECTION_VIRTIO_GPU;
+@@ -437,15 +446,27 @@ std::unique_ptr<HostConnection> HostConnection::connect() {
+             return nullptr;
+             break;
+ #else
+-            auto stream = new TcpStream(STREAM_BUFFER_SIZE);
+-            if (!stream) {
+-                ALOGE("Failed to create TcpStream for host connection!!!\n");
+-                return nullptr;
+-            }
++            SocketStream* stream = nullptr;
++            if (sUseTwoyiSocket) {
++                auto unixStream = new TwoyiUnixStream(STREAM_BUFFER_SIZE);
++                if (unixStream->connect(TwoyiUnixStream::kDefaultPath) < 0) {
++                    ALOGE("Failed to connect to host (TwoyiUnixStream)!!!\n");
++                    delete unixStream;
++                    return nullptr;
++                }
++                stream = unixStream;
++            } else {
++                auto tcpStream = new TcpStream(STREAM_BUFFER_SIZE);
++                if (!tcpStream) {
++                    ALOGE("Failed to create TcpStream for host connection!!!\n");
++                    return nullptr;
++                }
+ 
+-            if (stream->connect("10.0.2.2", STREAM_PORT_NUM) < 0) {
+-                ALOGE("Failed to connect to host (TcpStream)!!!\n");
+-                return nullptr;
++                if (tcpStream->connect("10.0.2.2", STREAM_PORT_NUM) < 0) {
++                    ALOGE("Failed to connect to host (TcpStream)!!!\n");
++                    return nullptr;
++                }
++                stream = tcpStream;
+             }
+             con->m_connectionType = HOST_CONNECTION_TCP;
+             con->m_grallocType = GRALLOC_TYPE_RANCHU;
+diff --git a/system/gralloc/Android.mk b/system/gralloc/Android.mk
+index 5d5667e..41c7625 100644
+--- a/system/gralloc/Android.mk
++++ b/system/gralloc/Android.mk
+@@ -11,7 +11,12 @@ LOCAL_CFLAGS += -DLOG_TAG=\"gralloc_$(1)\"
+ LOCAL_CFLAGS += -Wno-missing-field-initializers
+ LOCAL_CFLAGS += -Wno-gnu-designator
+ 
+-ifeq ($(shell test $(PLATFORM_SDK_VERSION) -ge 30; echo $$?), 0)
++ifeq ($(1),twoyi)
++# twoyi: the host renderer has no goldfish address space / DMA device, so
++# use the ashmem + rcUpdateColorBuffer implementation.
++LOCAL_SRC_FILES := gralloc_old.cpp
++LOCAL_CFLAGS += -DTWOYI_GRALLOC
++else ifeq ($(shell test $(PLATFORM_SDK_VERSION) -ge 30; echo $$?), 0)
+ LOCAL_SRC_FILES := gralloc_30.cpp
+ else
+ LOCAL_SRC_FILES := gralloc_old.cpp
+@@ -33,6 +38,7 @@ endef  # define gralloc_recipe
+ 
+ $(eval $(call gralloc_recipe,goldfish))
+ $(eval $(call gralloc_recipe,ranchu))
++$(eval $(call gralloc_recipe,twoyi))
+ ifeq ($(TARGET_BOARD_PLATFORM),brilloemulator)
+ $(eval $(call gralloc_recipe,$(TARGET_BOARD_PLATFORM)))
+ endif  # defined(BRILLO)
+-- 
+2.43.0
+

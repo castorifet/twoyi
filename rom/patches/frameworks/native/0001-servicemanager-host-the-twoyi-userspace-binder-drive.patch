@@ -1,0 +1,87 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: twoyi <twoyi@localhost>
+Date: Thu, 17 Dec 2026 11:00:19 +0000
+Subject: [PATCH] servicemanager: host the twoyi userspace binder driver
+
+Part of the twoyi Android 12 guest ROM (rom/ in the twoyi repository).
+---
+ cmds/servicemanager/Access.cpp |  3 ++-
+ cmds/servicemanager/main.cpp   | 28 ++++++++++++++++++++++++++++
+ 2 files changed, 30 insertions(+), 1 deletion(-)
+
+diff --git a/cmds/servicemanager/Access.cpp b/cmds/servicemanager/Access.cpp
+index b7e520f..c8dfc27 100644
+--- a/cmds/servicemanager/Access.cpp
++++ b/cmds/servicemanager/Access.cpp
+@@ -88,7 +88,8 @@ Access::Access() {
+     cb.func_log = kIsVendor ? selinux_vendor_log_callback : selinux_log_callback;
+     selinux_set_callback(SELINUX_CB_LOG, cb);
+ 
+-    CHECK(selinux_status_open(true /*fallback*/) >= 0);
++    // twoyi: no SELinux in the sandbox; libselinux then allows everything.
++    CHECK(!is_selinux_enabled() || selinux_status_open(true /*fallback*/) >= 0);
+ 
+     CHECK(getcon(&mThisProcessContext) == 0);
+ }
+diff --git a/cmds/servicemanager/main.cpp b/cmds/servicemanager/main.cpp
+index 8c1beac..b0a3267 100644
+--- a/cmds/servicemanager/main.cpp
++++ b/cmds/servicemanager/main.cpp
+@@ -15,6 +15,9 @@
+  */
+ 
+ #include <android-base/logging.h>
++#include <dlfcn.h>
++#include <log/log.h>
++#include <stdlib.h>
+ #include <binder/IPCThreadState.h>
+ #include <binder/ProcessState.h>
+ #include <binder/Status.h>
+@@ -110,12 +113,29 @@ private:
+     sp<ServiceManager> mManager;
+ };
+ 
++
++// twoyi: there is no kernel binder in the app sandbox. The service manager
++// process hosts the userspace binder driver (libvbinder.so, reached through
++// bionic) that every other process connects to.
++static bool twoyiStartBinderDriver(int kind, int argc, char** argv) {
++    if (getenv("TYLOADER") == nullptr) return false;
++    using DriverMain = int (*)(int, int, char**);
++    auto driverMain = reinterpret_cast<DriverMain>(
++            dlsym(RTLD_DEFAULT, "android_twoyi_binder_driver_main"));
++    if (driverMain == nullptr) {
++        LOG_ALWAYS_FATAL("twoyi: bionic has no android_twoyi_binder_driver_main");
++    }
++    driverMain(kind, argc, argv);
++    return true;
++}
++
+ int main(int argc, char** argv) {
+     if (argc > 2) {
+         LOG(FATAL) << "usage: " << argv[0] << " [binder driver]";
+     }
+ 
+     const char* driver = argc == 2 ? argv[1] : "/dev/binder";
++    const bool twoyi = twoyiStartBinderDriver(1, argc, argv);
+ 
+     sp<ProcessState> ps = ProcessState::initWithDriver(driver);
+     ps->setThreadPoolMaxThreadCount(0);
+@@ -129,6 +149,14 @@ int main(int argc, char** argv) {
+     IPCThreadState::self()->setTheContextObject(manager);
+     ps->becomeContextManager();
+ 
++    if (twoyi) {
++        // Serve binder with blocking reads instead of polling the driver fd:
++        // the userspace driver does not promise poll() semantics. Lazy
++        // service callbacks (timer based) are not supported in this mode.
++        IPCThreadState::self()->joinThreadPool(true);
++        return EXIT_FAILURE;
++    }
++
+     sp<Looper> looper = Looper::prepare(false /*allowNonCallbacks*/);
+ 
+     BinderCallback::setupTo(looper);
+-- 
+2.43.0
+

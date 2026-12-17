@@ -96,7 +96,7 @@ Build it with Android Studio normally.
 
 ### Build the ROM
 
-WIP
+An open-source Android 12 (AOSP 12.1) guest ROM is in [`rom/`](rom/README.md): patches, device tree, loader and build scripts, plus GitHub Actions workflows. It has not been boot-tested on a device yet.
 
 ## Discussion
 

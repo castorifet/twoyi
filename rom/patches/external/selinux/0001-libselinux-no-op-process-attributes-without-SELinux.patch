@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: twoyi <twoyi@localhost>
+Date: Thu, 17 Dec 2026 11:00:19 +0000
+Subject: [PATCH] libselinux: no-op process attributes without SELinux
+
+Part of the twoyi Android 12 guest ROM (rom/ in the twoyi repository).
+---
+ libselinux/src/procattr.c |  7 +++++++
+ libselinux/src/sestatus.c | 12 ++++++++++++
+ 2 files changed, 19 insertions(+)
+
+diff --git a/libselinux/src/procattr.c b/libselinux/src/procattr.c
+index c6799ef..de19962 100644
+--- a/libselinux/src/procattr.c
++++ b/libselinux/src/procattr.c
+@@ -216,6 +216,13 @@ static int setprocattrcon_raw(const char * context,
+ 	int errno_hold;
+ 	char **prev_context, *context2 = NULL;
+ 
++#ifdef __ANDROID__
++	/* twoyi: without SELinux (no selinuxfs) there is nothing to set. The
++	 * host kernel would refuse the write for the app sandbox anyway. */
++	if (!is_selinux_enabled())
++		return 0;
++#endif
++
+ 	__selinux_once(once, init_procattr);
+ 	init_thread_destructor();
+ 
+diff --git a/libselinux/src/sestatus.c b/libselinux/src/sestatus.c
+index ede5a28..04e5bd8 100644
+--- a/libselinux/src/sestatus.c
++++ b/libselinux/src/sestatus.c
+@@ -14,6 +14,7 @@
+ #include <sys/types.h>
+ #include <unistd.h>
+ #include "avc_internal.h"
++#include "selinux_internal.h"
+ #include "policy.h"
+ 
+ /*
+@@ -90,6 +91,11 @@ int selinux_status_updated(void)
+ 	uint32_t	curr_seqno;
+ 	int		result = 0;
+ 
++#ifdef __ANDROID__
++	if (!is_selinux_enabled())
++		return 0;	/* twoyi: policy never changes */
++#endif
++
+ 	if (selinux_status == NULL) {
+ 		errno = EINVAL;
+ 		return -1;
+@@ -258,6 +264,12 @@ int selinux_status_open(int fallback)
+ 	char	path[PATH_MAX];
+ 	long	pagesize;
+ 
++#ifdef __ANDROID__
++	/* twoyi: no selinuxfs and no SELinux netlink in the app sandbox. */
++	if (!is_selinux_enabled())
++		return 1;
++#endif
++
+ 	if (!selinux_mnt) {
+ 		errno = ENOENT;
+ 		return -1;
+-- 
+2.43.0
+

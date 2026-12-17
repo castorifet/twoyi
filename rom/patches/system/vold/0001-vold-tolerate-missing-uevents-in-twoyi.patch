@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: twoyi <twoyi@localhost>
+Date: Thu, 17 Dec 2026 11:00:20 +0000
+Subject: [PATCH] vold: tolerate missing uevents in twoyi
+
+Part of the twoyi Android 12 guest ROM (rom/ in the twoyi repository).
+---
+ main.cpp | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/main.cpp b/main.cpp
+index 1f85fb5..b64e01e 100644
+--- a/main.cpp
++++ b/main.cpp
+@@ -124,8 +124,14 @@ int main(int argc, char** argv) {
+ 
+     ATRACE_BEGIN("NetlinkManager::start");
+     if (nm->start()) {
+-        PLOG(ERROR) << "Unable to start NetlinkManager";
+-        exit(1);
++        if (getenv("TYLOADER") != nullptr) {
++            // twoyi: apps may not listen to kernel uevents; there are no
++            // removable disks in the container anyway.
++            PLOG(WARNING) << "Unable to start NetlinkManager, continuing without uevents";
++        } else {
++            PLOG(ERROR) << "Unable to start NetlinkManager";
++            exit(1);
++        }
+     }
+     ATRACE_END();
+ 
+-- 
+2.43.0
+

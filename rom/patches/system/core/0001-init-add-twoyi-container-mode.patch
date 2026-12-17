@@ -1,0 +1,307 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: twoyi <twoyi@localhost>
+Date: Thu, 17 Dec 2026 11:00:19 +0000
+Subject: [PATCH] init: add twoyi container mode
+
+Part of the twoyi Android 12 guest ROM (rom/ in the twoyi repository).
+---
+ init/builtins.cpp     |  6 +++++
+ init/init.cpp         | 18 +++++++++++---
+ init/main.cpp         |  9 +++++++
+ init/reboot_utils.cpp |  3 +++
+ init/service.cpp      | 20 ++++++++++-----
+ init/subcontext.cpp   |  3 +++
+ init/twoyi.h          | 57 +++++++++++++++++++++++++++++++++++++++++++
+ 7 files changed, 107 insertions(+), 9 deletions(-)
+ create mode 100644 init/twoyi.h
+
+diff --git a/init/builtins.cpp b/init/builtins.cpp
+index 035038f..0475612 100644
+--- a/init/builtins.cpp
++++ b/init/builtins.cpp
+@@ -82,6 +82,7 @@
+ #include "service.h"
+ #include "service_list.h"
+ #include "subcontext.h"
++#include "twoyi.h"
+ #include "util.h"
+ 
+ using namespace std::literals::string_literals;
+@@ -1166,6 +1167,11 @@ static Result<void> do_wait_for_prop(const BuiltinArguments& args) {
+     if (value_len >= PROP_VALUE_MAX) {
+         return Error() << "value too long";
+     }
++    if (IsTwoyiNoWaitProperty(name)) {
++        // Set by a daemon that does not run in twoyi (apexd, odsign...).
++        LOG(INFO) << "twoyi: not waiting for " << name << "=" << value;
++        return {};
++    }
+     if (!start_waiting_for_property(name, value)) {
+         return Error() << "already waiting for a property";
+     }
+diff --git a/init/init.cpp b/init/init.cpp
+index 942feb9..c3f6f3b 100644
+--- a/init/init.cpp
++++ b/init/init.cpp
+@@ -82,6 +82,7 @@
+ #include "sigchld_handler.h"
+ #include "snapuserd_transition.h"
+ #include "subcontext.h"
++#include "twoyi.h"
+ #include "system/core/init/property_service.pb.h"
+ #include "util.h"
+ 
+@@ -497,6 +498,11 @@ static void HandleControlMessages() {
+ }
+ 
+ static Result<void> wait_for_coldboot_done_action(const BuiltinArguments& args) {
++    if (IsTwoyi()) {
++        // No ueventd in twoyi: /dev is part of the rootfs.
++        SetProperty(kColdBootDoneProp, "true");
++        return {};
++    }
+     if (!prop_waiter_state.StartWaiting(kColdBootDoneProp, "true")) {
+         LOG(FATAL) << "Could not wait for '" << kColdBootDoneProp << "'";
+     }
+@@ -505,6 +511,7 @@ static Result<void> wait_for_coldboot_done_action(const BuiltinArguments& args)
+ }
+ 
+ static Result<void> SetupCgroupsAction(const BuiltinArguments&) {
++    if (IsTwoyi()) return {};
+     // Have to create <CGROUPS_RC_DIR> using make_dir function
+     // for appropriate sepolicy to be set for it
+     make_dir(android::base::Dirname(CGROUPS_RC_PATH), 0711);
+@@ -748,8 +755,13 @@ int SecondStageMain(int argc, char** argv) {
+ 
+     trigger_shutdown = [](const std::string& command) { shutdown_state.TriggerShutdown(command); };
+ 
+-    SetStdioToDevNull(argv);
+-    InitKernelLogging(argv);
++    if (IsTwoyi()) {
++        // stdout/stderr go to the twoyi app's log file.
++        android::base::InitLogging(argv, &android::base::StdioLogger);
++    } else {
++        SetStdioToDevNull(argv);
++        InitKernelLogging(argv);
++    }
+     LOG(INFO) << "init second stage started!";
+ 
+     // Update $PATH in the case the second stage init is newer than first stage init, where it is
+@@ -843,7 +855,7 @@ int SecondStageMain(int argc, char** argv) {
+     const BuiltinFunctionMap& function_map = GetBuiltinFunctionMap();
+     Action::set_function_map(&function_map);
+ 
+-    if (!SetupMountNamespaces()) {
++    if (!IsTwoyi() && !SetupMountNamespaces()) {
+         PLOG(FATAL) << "SetupMountNamespaces failed";
+     }
+ 
+diff --git a/init/main.cpp b/init/main.cpp
+index 23f5530..6ca326a 100644
+--- a/init/main.cpp
++++ b/init/main.cpp
+@@ -16,6 +16,8 @@
+ 
+ #include "builtins.h"
+ #include "first_stage_init.h"
++#include "twoyi.h"
++#include <sys/prctl.h>
+ #include "init.h"
+ #include "selinux.h"
+ #include "subcontext.h"
+@@ -58,6 +60,13 @@ int main(int argc, char** argv) {
+         return ueventd_main(argc, argv);
+     }
+ 
++    if (IsTwoyi() && argc == 1) {
++        // Started by the twoyi app: there is no first stage and no SELinux
++        // setup to do. Adopt orphans, since we are not pid 1.
++        prctl(PR_SET_CHILD_SUBREAPER, 1);
++        return SecondStageMain(argc, argv);
++    }
++
+     if (argc > 1) {
+         if (!strcmp(argv[1], "subcontext")) {
+             android::base::InitLogging(argv, &android::base::KernelLogger);
+diff --git a/init/reboot_utils.cpp b/init/reboot_utils.cpp
+index b3fa9fd..b80d5ec 100644
+--- a/init/reboot_utils.cpp
++++ b/init/reboot_utils.cpp
+@@ -30,6 +30,7 @@
+ #include <cutils/android_reboot.h>
+ 
+ #include "capabilities.h"
++#include "twoyi.h"
+ #include "reboot_utils.h"
+ #include "util.h"
+ 
+@@ -87,6 +88,8 @@ void SetFatalRebootTarget(const std::optional<std::string>& reboot_target) {
+ }
+ 
+ bool IsRebootCapable() {
++    // The twoyi app restarts the container when init exits.
++    if (IsTwoyi()) return false;
+     if (!CAP_IS_SUPPORTED(CAP_SYS_BOOT)) {
+         PLOG(WARNING) << "CAP_SYS_BOOT is not supported";
+         return true;
+diff --git a/init/service.cpp b/init/service.cpp
+index c3069f5..4a344d1 100644
+--- a/init/service.cpp
++++ b/init/service.cpp
+@@ -51,6 +51,8 @@
+ #include "host_init_stubs.h"
+ #endif
+ 
++#include "twoyi.h"
++
+ using android::base::boot_clock;
+ using android::base::GetBoolProperty;
+ using android::base::GetProperty;
+@@ -235,7 +237,7 @@ void Service::SetProcessAttributesAndCaps() {
+         LOG(FATAL) << "cannot set attribute for " << name_ << ": " << result.error();
+     }
+ 
+-    if (!seclabel_.empty()) {
++    if (!seclabel_.empty() && !IsTwoyi()) {
+         if (setexeccon(seclabel_.c_str()) < 0) {
+             PLOG(FATAL) << "cannot setexeccon('" << seclabel_ << "') for " << name_;
+         }
+@@ -277,7 +279,8 @@ void Service::Reap(const siginfo_t& siginfo) {
+         f(siginfo);
+     }
+ 
+-    if ((siginfo.si_code != CLD_EXITED || siginfo.si_status != 0) && on_failure_reboot_target_) {
++    if ((siginfo.si_code != CLD_EXITED || siginfo.si_status != 0) && on_failure_reboot_target_ &&
++        !IsTwoyi()) {
+         LOG(ERROR) << "Service with 'reboot_on_failure' option failed, shutting down system.";
+         trigger_shutdown(*on_failure_reboot_target_);
+     }
+@@ -320,7 +323,8 @@ void Service::Reap(const siginfo_t& siginfo) {
+                     "in " + std::to_string(fatal_crash_window_.count()) + " minutes" :
+                     "before boot completed";
+                 if (flags_ & SVC_CRITICAL) {
+-                    if (!GetBoolProperty("init.svc_debug.no_fatal." + name_, false)) {
++                    if (!IsTwoyi() &&
++                        !GetBoolProperty("init.svc_debug.no_fatal." + name_, false)) {
+                         // Aborts into `fatal_reboot_target_'.
+                         SetFatalRebootTarget(fatal_reboot_target_);
+                         LOG(FATAL) << "critical process '" << name_ << "' exited 4 times "
+@@ -365,7 +369,7 @@ void Service::DumpState() const {
+ 
+ Result<void> Service::ExecStart() {
+     auto reboot_on_failure = make_scope_guard([this] {
+-        if (on_failure_reboot_target_) {
++        if (on_failure_reboot_target_ && !IsTwoyi()) {
+             trigger_shutdown(*on_failure_reboot_target_);
+         }
+     });
+@@ -395,8 +399,12 @@ Result<void> Service::ExecStart() {
+ }
+ 
+ Result<void> Service::Start() {
++    if (IsTwoyiSkippedService(name_, args_.empty() ? "" : args_[0])) {
++        return Error() << "Service '" << name_ << "' is not supported in twoyi (skipped)";
++    }
++
+     auto reboot_on_failure = make_scope_guard([this] {
+-        if (on_failure_reboot_target_) {
++        if (on_failure_reboot_target_ && !IsTwoyi()) {
+             trigger_shutdown(*on_failure_reboot_target_);
+         }
+     });
+@@ -452,7 +460,7 @@ Result<void> Service::Start() {
+     std::string scon;
+     if (!seclabel_.empty()) {
+         scon = seclabel_;
+-    } else {
++    } else if (!IsTwoyi()) {
+         auto result = ComputeContextFromExecutable(args_[0]);
+         if (!result.ok()) {
+             return result.error();
+diff --git a/init/subcontext.cpp b/init/subcontext.cpp
+index fa48bea..1d2d1ad 100644
+--- a/init/subcontext.cpp
++++ b/init/subcontext.cpp
+@@ -32,6 +32,7 @@
+ #include "builtins.h"
+ #include "mount_namespace.h"
+ #include "proto_utils.h"
++#include "twoyi.h"
+ #include "util.h"
+ 
+ #ifdef INIT_FULL_SOURCES
+@@ -337,6 +338,8 @@ Result<std::vector<std::string>> Subcontext::ExpandArgs(const std::vector<std::s
+ }
+ 
+ void InitializeSubcontext() {
++    // No SELinux domain to switch to in twoyi: run vendor actions in init.
++    if (IsTwoyi()) return;
+     if (SelinuxGetVendorAndroidVersion() >= __ANDROID_API_P__) {
+         subcontext.reset(
+                 new Subcontext(std::vector<std::string>{"/vendor", "/odm"}, kVendorContext));
+diff --git a/init/twoyi.h b/init/twoyi.h
+new file mode 100644
+index 0000000..4922008
+--- /dev/null
++++ b/init/twoyi.h
+@@ -0,0 +1,57 @@
++/*
++ * Twoyi container mode for init.
++ *
++ * The twoyi app starts init directly (no kernel, no first stage) as an
++ * unprivileged process with $TYLOADER pointing at the userspace loader.
++ * In that mode init goes straight to the second stage and avoids the
++ * operations an app sandbox cannot do (see twoyi.cpp in bionic for the
++ * syscall side of it).
++ */
++
++#pragma once
++
++#include <stdlib.h>
++
++#include <string>
++
++#include <android-base/properties.h>
++#include <android-base/strings.h>
++
++namespace android {
++namespace init {
++
++inline bool IsTwoyi() {
++    static const bool twoyi = getenv("TYLOADER") != nullptr;
++    return twoyi;
++}
++
++// Services (by name or by executable path) listed in ro.twoyi.skip_services
++// are never started in twoyi mode: they need root, the kernel or hardware.
++inline bool IsTwoyiSkippedService(const std::string& name, const std::string& path) {
++    if (!IsTwoyi()) return false;
++    for (const auto& entry :
++         android::base::Split(android::base::GetProperty("ro.twoyi.skip_services", ""), ",")) {
++        auto e = android::base::Trim(entry);
++        if (e.empty()) continue;
++        if (e == name || e == path) return true;
++        // "foo*" matches every service whose name starts with "foo".
++        if (e.back() == '*' && android::base::StartsWith(name, e.substr(0, e.size() - 1))) {
++            return true;
++        }
++    }
++    return false;
++}
++
++// wait_for_prop on a property listed in ro.twoyi.nowait_props returns at
++// once in twoyi mode: the daemon that would set it is not running.
++inline bool IsTwoyiNoWaitProperty(const std::string& name) {
++    if (!IsTwoyi()) return false;
++    for (const auto& entry :
++         android::base::Split(android::base::GetProperty("ro.twoyi.nowait_props", ""), ",")) {
++        if (android::base::Trim(entry) == name) return true;
++    }
++    return false;
++}
++
++}  // namespace init
++}  // namespace android
+-- 
+2.43.0
+

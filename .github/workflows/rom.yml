@@ -1,0 +1,176 @@
+name: ROM (Android 12)
+
+# Builds the twoyi Android 12 guest ROM from AOSP android-12.1.0_r27 and
+# uploads rootfs.7z + rom.ini as the "rom" artifact. Feed it to the "App"
+# workflow (input rom_run_id) to get an APK.
+#
+# An AOSP build needs ~250 GB of disk, 32+ GB of RAM and several hours.
+# GitHub's standard runners are far below that, so run this on a
+# self-hosted runner (label it e.g. "aosp") or a larger GitHub-hosted runner,
+# and pass its label as the "runner" input. On a standard runner the
+# preflight step stops right away unless "force" is set; even then the job
+# will most likely run out of disk or hit the 6 hour limit. ccache is kept
+# between runs, so a re-run continues where the last one stopped.
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner label (self-hosted or larger runner; see the comment in rom.yml)"
+        required: true
+        default: "ubuntu-22.04"
+      lunch:
+        description: "lunch target"
+        required: true
+        default: "twoyi_arm64-user"
+        type: choice
+        options:
+          - twoyi_arm64-user
+          - twoyi_arm64-userdebug
+      min_disk_gb:
+        description: "Stop early if the AOSP directory has less free disk than this (GB)"
+        required: true
+        default: "220"
+      build_minutes:
+        description: "Stop the build after this many minutes and save ccache (hosted runners end jobs at 360)"
+        required: true
+        default: "300"
+      force:
+        description: "Try even if the runner looks too small"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  AOSP_TAG: android-12.1.0_r27
+  CCACHE_DIR: ${{ github.workspace }}/../ccache
+  CCACHE_MAXSIZE: 30G
+  CCACHE_COMPRESS: "1"
+
+jobs:
+  rom:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 4320
+    steps:
+      - name: Free disk space (GitHub-hosted runners)
+        if: startsWith(inputs.runner, 'ubuntu-')
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/local/graalvm /usr/local/share/powershell /usr/share/swift || true
+          sudo docker image prune --all --force >/dev/null 2>&1 || true
+          # /mnt is a second disk on hosted runners: put the tree there.
+          sudo mkdir -p /mnt/aosp && sudo chown "$USER" /mnt/aosp
+          echo "AOSP_DIR=/mnt/aosp" >> "$GITHUB_ENV"
+          df -h / /mnt
+
+      - name: Choose the AOSP directory (self-hosted)
+        if: "!startsWith(inputs.runner, 'ubuntu-')"
+        run: |
+          echo "AOSP_DIR=${AOSP_DIR:-$HOME/aosp-twoyi}" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+
+      - name: Preflight
+        env:
+          MIN_GB: ${{ inputs.min_disk_gb }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          mkdir -p "$AOSP_DIR"
+          free_gb=$(df -BG --output=avail "$AOSP_DIR" | tail -1 | tr -dc 0-9)
+          mem_gb=$(awk '/MemTotal/ { print int($2 / 1048576) }' /proc/meminfo)
+          {
+            echo "### Runner"
+            echo "- free disk at $AOSP_DIR: ${free_gb} GB (want ${MIN_GB} GB)"
+            echo "- memory: ${mem_gb} GB, CPUs: $(nproc)"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$free_gb" -lt "$MIN_GB" ] && [ "$FORCE" != "true" ]; then
+            echo "::error::Not enough disk for an AOSP 12 build (${free_gb} GB < ${MIN_GB} GB). Use a self-hosted or larger runner, or set force."
+            exit 1
+          fi
+
+      - name: Install build dependencies
+        run: |
+          if command -v apt-get >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y git-core gnupg flex bison build-essential zip curl zlib1g-dev \
+              libc6-dev-i386 libncurses5 lib32ncurses-dev x11proto-core-dev libx11-dev lib32z1-dev \
+              libgl1-mesa-dev libxml2-utils xsltproc unzip fontconfig python3 python-is-python3 \
+              p7zip-full ccache rsync
+          fi
+          mkdir -p "$HOME/bin"
+          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/bin/repo"
+          chmod +x "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          git config --global user.name "twoyi-ci"
+          git config --global user.email "twoyi-ci@users.noreply.github.com"
+          git config --global color.ui false
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: rom-ccache-${{ env.AOSP_TAG }}-${{ inputs.lunch }}-${{ github.run_id }}
+          restore-keys: |
+            rom-ccache-${{ env.AOSP_TAG }}-${{ inputs.lunch }}-
+            rom-ccache-${{ env.AOSP_TAG }}-
+
+      - name: Sync AOSP
+        run: rom/scripts/sync.sh
+
+      - name: Fetch twoyi prebuilts
+        run: rom/scripts/fetch-prebuilts.sh
+
+      - name: Apply twoyi patches
+        run: rom/scripts/apply-patches.sh
+
+      - name: Build
+        id: build
+        env:
+          TWOYI_LUNCH: ${{ inputs.lunch }}
+          BUILD_MINUTES: ${{ inputs.build_minutes }}
+        run: |
+          ccache -M "$CCACHE_MAXSIZE" || true
+          set +e
+          timeout --signal=INT "${BUILD_MINUTES}m" rom/scripts/build.sh
+          rc=$?
+          set -e
+          ccache -s || true
+          if [ $rc -eq 124 ] || [ $rc -eq 130 ]; then
+            echo "::warning::Build stopped after ${BUILD_MINUTES} minutes; ccache was saved. Re-run to continue."
+          fi
+          exit $rc
+
+      - name: Save ccache
+        if: always() && steps.build.outcome != 'skipped'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: rom-ccache-${{ env.AOSP_TAG }}-${{ inputs.lunch }}-${{ github.run_id }}
+
+      - name: Upload build logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rom-build-logs
+          path: |
+            ${{ env.AOSP_DIR }}/out/error.log
+            ${{ env.AOSP_DIR }}/out/verbose.log.gz
+            ${{ env.AOSP_DIR }}/out/soong.log
+          if-no-files-found: ignore
+
+      - name: Pack rootfs.7z
+        run: |
+          rom/scripts/pack-rootfs.sh
+          cat rom/out/size-report.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rom
+          path: |
+            rom/out/rootfs.7z
+            rom/out/rom.ini
+            rom/out/size-report.txt
+          retention-days: 14
+          compression-level: 0

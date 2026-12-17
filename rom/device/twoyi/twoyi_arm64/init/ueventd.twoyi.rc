@@ -1,0 +1,2 @@
+# twoyi: ueventd does not run (no uevents in the app sandbox). This file only
+# exists because init.rc and vendor checks expect /vendor/etc/ueventd.rc.

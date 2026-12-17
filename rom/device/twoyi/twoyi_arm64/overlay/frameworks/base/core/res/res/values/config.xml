@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- twoyi: framework overrides for an in-app, battery-less, radio-less device. -->
+<resources>
+    <!-- No lock screen, no setup wizard, no dreams. -->
+    <bool name="config_disableLockscreenByDefault">true</bool>
+    <bool name="config_dreamsSupported">false</bool>
+    <bool name="config_dreamsEnabledByDefault">false</bool>
+    <!-- The host controls the screen. -->
+    <bool name="config_automatic_brightness_available">false</bool>
+    <bool name="config_supportAutoRotation">false</bool>
+    <integer name="config_screenBrightnessSettingDefault">255</integer>
+    <!-- Navigation: three buttons (no gesture back from the host edge). -->
+    <integer name="config_navBarInteractionMode">0</integer>
+    <!-- Not a phone. -->
+    <bool name="config_voice_capable">false</bool>
+    <bool name="config_sms_capable">false</bool>
+    <bool name="config_mobile_data_capable">false</bool>
+    <!-- Keep memory use modest inside the host app. -->
+    <integer name="config_lowMemoryKillerMinFreeKbytesAdjust">0</integer>
+    <bool name="config_enableMultiUserUI">false</bool>
+    <integer name="config_multiuserMaximumUsers">1</integer>
+    <!-- No battery: always "charging" and never low. -->
+    <bool name="config_showBatteryPercentage">false</bool>
+</resources>
