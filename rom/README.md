@@ -52,8 +52,8 @@ twoyi 專用的屬性在 `vendor/twoyi.prop`，開機腳本在 `vendor/etc/init/
 
 | 項目 | 目標 | 實測 |
 | --- | --- | --- |
-| rootfs.7z | 175–225 MB | **約 213 MB**（未壓縮 787 MB；本機 p7zip 實測，CI 上大約多 8 MB） |
-| APK | 250–300 MB | 約 rootfs.7z + 15 MB ≈ 236 MB |
+| rootfs.7z | 175–225 MB | **220.6 MB**（GitHub Actions 實測；未壓縮 788 MB） |
+| APK | 250–300 MB | **228.6 MB**（GitHub Actions 實測，debug 版） |
 
 rootfs.7z 落在目標範圍內時，APK 一定會比 250 MB 小，兩個目標沒辦法同時成立。
 保留 WebView 的話，APK 大約是 310 MB。
