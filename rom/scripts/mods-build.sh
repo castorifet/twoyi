@@ -9,13 +9,13 @@ cd "$AOSP_DIR"
 export ALLOW_MISSING_DEPENDENCIES=true
 export USE_CCACHE=${USE_CCACHE:-1}
 export CCACHE_EXEC=${CCACHE_EXEC:-$(command -v ccache || true)}
+mapfile -t targets < <(grep -v '^#' "$TWOYI_ROM_DIR/mods/targets.txt" | sed '/^$/d')
+# envsetup.sh and m use unset variables: no "set -u" from here on.
 set +u
 . build/envsetup.sh >/dev/null
-lunch twoyi_mods-userdebug >/dev/null
-set -u
-mapfile -t targets < <(grep -v '^#' "$TWOYI_ROM_DIR/mods/targets.txt" | sed '/^$/d')
+lunch twoyi_mods-userdebug >/dev/null || die "lunch failed"
 log "building ${#targets[@]} modules"
-m -j"${BUILD_JOBS:-$(nproc)}" "${targets[@]}"
+m -j"${BUILD_JOBS:-$(nproc)}" "${targets[@]}" || die "build failed"
 missing=0
 while read -r rel; do
   case "$rel" in ''|'#'*) continue ;; esac
