@@ -1,0 +1,70 @@
+# twoyi container (Android 12): vendor init script.
+#
+# init.rc imports this as /vendor/etc/init/hw/init.${ro.hardware}.rc. init
+# runs in "twoyi mode" (see system/core/init/twoyi.h): no first stage, no
+# SELinux, no ueventd, no apexd. Services listed in ro.twoyi.skip_services
+# are never started and wait_for_prop on ro.twoyi.nowait_props returns at
+# once.
+
+on early-init
+    # /dev is part of the rootfs. The app serves input devices in
+    # /dev/input; peer credentials of guest processes live in /dev/vid.
+    mkdir /dev/socket 0755 root root
+    mkdir /dev/vid 0700 root root
+    # Sockets of the userspace binder drivers (libvbinder/libvhwbinder):
+    # one directory per device. init.rc points /dev/hwbinder and
+    # /dev/vndbinder at /dev/binderfs/*, so those live there.
+    mkdir /dev/vbinder 0777 root root
+    mkdir /dev/binderfs/vndbinder 0777 root root
+    mkdir /dev/binderfs/hwbinder 0777 root root
+    # init.rc bind-mounts /linkerconfig/bootstrap on /linkerconfig, and with
+    # ro.apex.updatable=false never regenerates it. Mounts are no-ops in the
+    # sandbox and the (flattened) APEXes are already in place, so write the
+    # full linker configuration to /linkerconfig right away.
+    exec -- /apex/com.android.runtime/bin/linkerconfig --target /linkerconfig
+    mkdir /dev/input 0755 root root
+    write /dev/kmsg ""
+
+on init
+    # No cgroup controllers can be mounted in the sandbox; give the
+    # framework the directories it writes pids into.
+    mkdir /dev/cpuset 0755 system system
+    mkdir /dev/cpuset/foreground 0755 system system
+    mkdir /dev/cpuset/background 0755 system system
+    mkdir /dev/cpuset/system-background 0755 system system
+    mkdir /dev/cpuset/top-app 0755 system system
+    mkdir /dev/cpuset/restricted 0755 system system
+    mkdir /dev/stune 0755 system system
+    mkdir /dev/blkio 0755 system system
+
+    # Guest storage: emulated volume backed by /data/media.
+    mkdir /mnt/user 0755 root root
+    mkdir /mnt/user/0 0755 root root
+    mkdir /storage 0755 root root
+    mkdir /storage/emulated 0755 root root
+    mkdir /storage/self 0755 root root
+    symlink /data/media/0 /storage/emulated/0
+    symlink /storage/emulated/0 /storage/self/primary
+    symlink /storage/emulated/0 /mnt/user/0/primary
+
+on post-fs-data
+    # apexd does not run: APEXes are flattened and linked into /apex at
+    # pack time. Tell everybody they are ready.
+    setprop apexd.status ready
+    mkdir /data/media/0 0770 media_rw media_rw
+    mkdir /data/vendor 0771 root root
+    mkdir /data/vendor/var 0771 root root
+
+on boot
+    # Small, fixed-size in-app device.
+    setprop sys.usb.config none
+    setprop sys.usb.state none
+    setprop persist.sys.usb.config none
+    setprop ro.radio.noril yes
+    setprop wifi.interface ""
+    setprop debug.sf.hw 1
+    setprop debug.egl.hw 1
+
+on property:sys.boot_completed=1
+    # The app polls this to hide its boot log.
+    setprop twoyi.boot_completed 1

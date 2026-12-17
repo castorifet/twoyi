@@ -1,48 +1,32 @@
 #!/usr/bin/env bash
-# Turns the AOSP build output into the twoyi rootfs and rootfs.7z.
+# Finishes a rootfs assembled by assemble-rootfs.py and packs rootfs.7z.
 #
-#   scripts/pack-rootfs.sh [product out dir]
+#   scripts/pack-rootfs.sh [rootfs dir]      (default: $TWOYI_OUT/rootfs)
 #
 # Produces in $TWOYI_OUT (default rom/out):
-#   rootfs/            the guest root directory, as the app extracts it
 #   rootfs.7z          what goes into app/src/main/assets/
 #   rom.ini            ROM metadata (also inside rootfs/)
 #   size-report.txt    sizes of the biggest parts and the totals
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 
-product_out=${1:-$TWOYI_PRODUCT_OUT}
-[ -d "$product_out/system" ] || die "no build output in $product_out (run scripts/build.sh)"
+rootfs=${1:-$TWOYI_OUT/rootfs}
+[ -d "$rootfs/system" ] || die "no rootfs in $rootfs (run assemble-rootfs.py)"
 command -v 7z >/dev/null || die "7z is not installed (p7zip-full)"
-
-rootfs="$TWOYI_OUT/rootfs"
+rootfs=$(cd "$rootfs" && pwd)
+[ "$(basename "$rootfs")" = rootfs ] || die "the rootfs directory must be called 'rootfs' (the app extracts rootfs/)"
 mkdir -p "$TWOYI_OUT"
-rm -rf "${rootfs:?}"
-mkdir -p "$rootfs"
 
-log "copying partitions"
-cp -a "$product_out/system" "$rootfs/system"
-for part in vendor product system_ext odm; do
-  if [ -d "$product_out/$part" ] && [ ! -L "$product_out/$part" ] && [ -n "$(ls -A "$product_out/$part")" ]; then
-    rm -rf "${rootfs:?}/$part"
-    cp -a "$product_out/$part" "$rootfs/$part"
-  fi
-done
-# Root directory files (init.environ.rc, ...). The first stage /init is not
-# used: the app starts /system/bin/init through the loader.
-if [ -d "$product_out/root" ]; then
-  (cd "$product_out/root" && find . -maxdepth 1 -type f ! -name init -exec cp -a {} "$rootfs/" \;)
-fi
+# The app starts /system/bin/init through the loader; a /init entry would
+# make it take the Android 8.1 path.
 rm -f "$rootfs/init"
-if [ ! -f "$rootfs/init.environ.rc" ]; then
-  env_rc=$(find "$product_out" -maxdepth 4 -name init.environ.rc -print -quit)
-  [ -n "$env_rc" ] || die "init.environ.rc not found in $product_out"
-  cp "$env_rc" "$rootfs/init.environ.rc"
-fi
 
 log "creating the root layout"
-for d in acct apex config data data/local/tmp debug_ramdisk dev dev/socket dev/input dev/vid \
-         dev/__properties__ linkerconfig metadata mnt mnt/user mnt/runtime oem proc \
+# No dev/__properties__: init creates it. If it exists before the property
+# area files, libc parses property_contexts with malloc() before Scudo is set
+# up (which breaks on MTE-capable CPUs).
+for d in acct apex config data data/local/tmp debug_ramdisk dev dev/socket dev/input dev/vid dev/vbinder dev/binderfs/vndbinder dev/binderfs/hwbinder \
+         linkerconfig metadata mnt mnt/user mnt/runtime oem proc \
          second_stage_resources storage sys; do
   mkdir -p "$rootfs/$d"
 done
@@ -66,7 +50,7 @@ printf 'androidboot.hardware=twoyi androidboot.selinux=permissive androidboot.tw
 
 log "linking flattened APEXes into /apex"
 python3 - "$rootfs" <<'PY'
-import os, sys
+import os, shutil, sys
 root = sys.argv[1]
 
 def varint(b, i):
@@ -97,22 +81,31 @@ def manifest(path):
     return name, version
 
 entries = []
-for part in ("system", "system_ext", "product", "vendor"):
+for part in ("system", "system/system_ext", "system/product", "vendor"):
     d = os.path.join(root, part, "apex")
-    if not os.path.isdir(d) or os.path.islink(os.path.join(root, part)):
+    if not os.path.isdir(d):
         continue
     for dirname in sorted(os.listdir(d)):
         src = os.path.join(d, dirname)
         pb = os.path.join(src, "apex_manifest.pb")
-        if not os.path.isdir(src) or not os.path.exists(pb):
+        if os.path.islink(src) or not os.path.isdir(src) or not os.path.exists(pb):
             continue
         name, version = manifest(pb)
         name = name or dirname
-        rel = os.path.relpath(src, os.path.join(root, "apex"))
-        for link in (name, "%s@%d" % (name, version)):
-            p = os.path.join(root, "apex", link)
-            if not os.path.lexists(p):
-                os.symlink(rel, p)
+        # apexd would bind-mount the APEX on /apex/<name>; tools such as
+        # linkerconfig only accept real directories there. Move the payload
+        # to /apex/<name> and leave a symlink at its old place.
+        dest = os.path.join(root, "apex", name)
+        if os.path.lexists(dest):
+            if os.path.islink(dest) or os.path.isfile(dest):
+                os.unlink(dest)
+            else:
+                shutil.rmtree(dest)
+        shutil.move(src, dest)
+        os.symlink(os.path.relpath(dest, d), src)
+        versioned = os.path.join(root, "apex", "%s@%d" % (name, version))
+        if not os.path.lexists(versioned):
+            os.symlink(name, versioned)
         entries.append((name, "/%s/apex/%s" % (part, dirname), version))
 
 with open(os.path.join(root, "apex", "apex-info-list.xml"), "w") as f:
@@ -184,9 +177,14 @@ md5=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 INI
 cp "$TWOYI_OUT/rom.ini" "$rootfs/rom.ini"
 
+if [ -n "${TWOYI_NO_7Z:-}" ]; then
+  log "TWOYI_NO_7Z set: rootfs left unpacked in $rootfs"
+  exit 0
+fi
 log "compressing rootfs.7z"
 rm -f "$TWOYI_OUT/rootfs.7z"
-(cd "$TWOYI_OUT" && 7z a -t7z -m0=lzma2 -mx=9 -md=64m -mfb=273 -ms=on -mmt=on -snl rootfs.7z rootfs >/dev/null)
+(cd "$(dirname "$rootfs")" && 7z a -t7z -m0=lzma2 -mx=9 -md=64m -mfb=273 -ms=on -mmt=on -snl \
+  "$TWOYI_OUT/rootfs.7z" rootfs >/dev/null)
 
-"$TWOYI_ROM_DIR/scripts/size-report.sh" "$TWOYI_OUT" | tee "$TWOYI_OUT/size-report.txt"
+"$TWOYI_ROM_DIR/scripts/size-report.sh" "$rootfs" "$TWOYI_OUT/rootfs.7z" | tee "$TWOYI_OUT/size-report.txt"
 log "done: $TWOYI_OUT/rootfs.7z"

@@ -1,0 +1,9 @@
+PHDRS { text PT_LOAD FILEHDR PHDRS; data PT_LOAD; bss PT_LOAD; }
+SECTIONS {
+  . = 0x400000 + SIZEOF_HEADERS;
+  .text : { *(.text*) *(.rodata*) } :text
+  . = ALIGN(0x1000);
+  .data : { *(.data*) } :data
+  . = . + GAP;
+  .bss (NOLOAD) : { *(.bss*) *(COMMON) } :bss
+}

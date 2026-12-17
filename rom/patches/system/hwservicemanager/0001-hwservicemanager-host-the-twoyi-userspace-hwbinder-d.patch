@@ -4,12 +4,43 @@ Date: Thu, 17 Dec 2026 11:00:19 +0000
 Subject: [PATCH] hwservicemanager: host the twoyi userspace hwbinder driver
 
 Part of the twoyi Android 12 guest ROM (rom/ in the twoyi repository).
----
- service.cpp | 25 +++++++++++++++++++++++++
- 1 file changed, 25 insertions(+)
 
+Change-Id: Ic2ab5ed302dc34724fbb61698190aafc8fa4750a
+---
+ AccessControl.cpp | 10 +++++++++-
+ service.cpp       | 25 +++++++++++++++++++++++++
+ 2 files changed, 34 insertions(+), 1 deletion(-)
+
+diff --git a/AccessControl.cpp b/AccessControl.cpp
+index c8366ca..80532d0 100644
+--- a/AccessControl.cpp
++++ b/AccessControl.cpp
+@@ -41,7 +41,9 @@ AccessControl::AccessControl() {
+     LOG_ALWAYS_FATAL_IF(mSeHandle == nullptr, "Failed to acquire SELinux handle.");
+ 
+     if (getcon(&mSeContext) != 0) {
+-        LOG_ALWAYS_FATAL("Failed to acquire hwservicemanager context.");
++        // twoyi: the host may not let us read our own label.
++        LOG_ALWAYS_FATAL_IF(is_selinux_enabled(), "Failed to acquire hwservicemanager context.");
++        mSeContext = strdup("u:r:hwservicemanager:s0");
+     }
+ 
+     selinux_status_open(true);
+@@ -82,6 +84,12 @@ bool AccessControl::canList(const CallingContext& callingContext) {
+ AccessControl::CallingContext AccessControl::getCallingContext(pid_t sourcePid) {
+     char *sourceContext = nullptr;
+ 
++    // twoyi: no SELinux (libselinux then allows every access), and the host
++    // may not show other processes' labels.
++    if (!is_selinux_enabled()) {
++        return { true, "u:r:twoyi:s0", sourcePid };
++    }
++
+     if (getpidcon(sourcePid, &sourceContext) < 0) {
+         ALOGE("SELinux: failed to retrieve process context for pid %d", sourcePid);
+         return { false, "", sourcePid };
 diff --git a/service.cpp b/service.cpp
-index 3fc1391..a2b7bb5 100644
+index 3fc1391..059abae 100644
 --- a/service.cpp
 +++ b/service.cpp
 @@ -18,7 +18,9 @@
@@ -30,20 +61,20 @@ index 3fc1391..a2b7bb5 100644
 +// twoyi: there is no kernel binder in the app sandbox. The service manager
 +// process hosts the userspace binder driver (libvbinder.so, reached through
 +// bionic) that every other process connects to.
-+static bool twoyiStartBinderDriver(int kind, int argc, char** argv) {
++static bool twoyiStartBinderDriver(int kind, const char* driver) {
 +    if (getenv("TYLOADER") == nullptr) return false;
-+    using DriverMain = int (*)(int, int, char**);
++    using DriverMain = int (*)(int, const char*);
 +    auto driverMain = reinterpret_cast<DriverMain>(
 +            dlsym(RTLD_DEFAULT, "android_twoyi_binder_driver_main"));
 +    if (driverMain == nullptr) {
 +        LOG_ALWAYS_FATAL("twoyi: bionic has no android_twoyi_binder_driver_main");
 +    }
-+    driverMain(kind, argc, argv);
++    driverMain(kind, driver);
 +    return true;
 +}
 +
  int main() {
-+    const bool twoyi = twoyiStartBinderDriver(2, 0, nullptr);
++    const bool twoyi = twoyiStartBinderDriver(2, "/dev/hwbinder");
      // If hwservicemanager crashes, the system may be unstable and hard to debug. This is both why
      // we log this and why we care about this at all.
      setProcessHidlReturnRestriction(HidlReturnRestriction::ERROR_IF_UNCHECKED);

@@ -1,0 +1,34 @@
+# Modules built from the slim AOSP checkout (rom/scripts/mods-build.sh).
+# Everything else in the guest comes unmodified from the GSI / emulator vendor.
+libc
+libdl
+libm
+libdl_android
+linker
+libc.bootstrap
+libdl.bootstrap
+libm.bootstrap
+libdl_android.bootstrap
+init_second_stage
+linkerconfig
+libselinux
+servicemanager
+vndservicemanager
+hwservicemanager
+vold
+gralloc.twoyi
+hwcomposer.ranchu
+libEGL_emulation
+libGLESv1_CM_emulation
+libGLESv2_emulation
+libGLESv1_enc
+libGLESv2_enc
+lib_renderControl_enc
+libOpenglCodecCommon
+libOpenglSystemCommon
+libandroidemu
+libGoldfishProfiler
+libvulkan_enc
+android.hardware.graphics.allocator@2.0-impl
+android.hardware.graphics.allocator@2.0-service
+android.hardware.graphics.mapper@2.0-impl-2.1

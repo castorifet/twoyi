@@ -1,0 +1,40 @@
+# Files taken from out/target/product/twoyi_mods into the rootfs (same path).
+# bionic: runtime APEX copies and the bootstrap copies used before APEXes.
+system/apex/com.android.runtime/bin/linker64
+system/apex/com.android.runtime/lib64/bionic/libc.so
+system/apex/com.android.runtime/lib64/bionic/libdl.so
+system/apex/com.android.runtime/lib64/bionic/libdl_android.so
+system/apex/com.android.runtime/lib64/bionic/libm.so
+system/bin/bootstrap/linker64
+system/lib64/bootstrap/libc.so
+system/lib64/bootstrap/libdl.so
+system/lib64/bootstrap/libdl_android.so
+system/lib64/bootstrap/libm.so
+# init, SELinux shim, binder service managers, vold
+system/bin/init
+system/bin/bootstrap/linkerconfig
+system/apex/com.android.runtime/bin/linkerconfig
+system/lib64/libselinux.so
+system/bin/servicemanager
+system/bin/hwservicemanager
+system/bin/vold
+vendor/bin/vndservicemanager
+vendor/etc/init/vndservicemanager.rc
+# graphics: goldfish-opengl over the twoyi socket, ashmem gralloc, HWC
+vendor/lib64/hw/gralloc.twoyi.so
+vendor/lib64/hw/hwcomposer.ranchu.so
+vendor/lib64/egl/libEGL_emulation.so
+vendor/lib64/egl/libGLESv1_CM_emulation.so
+vendor/lib64/egl/libGLESv2_emulation.so
+vendor/lib64/libGLESv1_enc.so
+vendor/lib64/libGLESv2_enc.so
+vendor/lib64/lib_renderControl_enc.so
+vendor/lib64/libOpenglCodecCommon.so
+vendor/lib64/libOpenglSystemCommon.so
+vendor/lib64/libandroidemu.so
+vendor/lib64/libGoldfishProfiler.so
+vendor/lib64/libvulkan_enc.so
+vendor/lib64/hw/android.hardware.graphics.allocator@2.0-impl.so
+vendor/lib64/hw/android.hardware.graphics.mapper@2.0-impl-2.1.so
+vendor/bin/hw/android.hardware.graphics.allocator@2.0-service
+vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc

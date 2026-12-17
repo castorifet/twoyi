@@ -4,19 +4,21 @@ Date: Thu, 17 Dec 2026 11:00:19 +0000
 Subject: [PATCH] twoyi: run bionic inside the twoyi app sandbox
 
 Part of the twoyi Android 12 guest ROM (rom/ in the twoyi repository).
+
+Change-Id: Ibab0e9c84c6e25ba77bbab44cd84c05fbab189b4
 ---
- libc/Android.bp       |   14 +
- libc/SYSCALLS.TXT     |  178 +++---
- libc/bionic/twoyi.cpp | 1203 +++++++++++++++++++++++++++++++++++++++++
+ libc/Android.bp       |   19 +
+ libc/SYSCALLS.TXT     |  180 +++---
+ libc/bionic/twoyi.cpp | 1231 +++++++++++++++++++++++++++++++++++++++++
  libc/libc.map.txt     |    1 +
- 4 files changed, 1307 insertions(+), 89 deletions(-)
+ 4 files changed, 1341 insertions(+), 90 deletions(-)
  create mode 100644 libc/bionic/twoyi.cpp
 
 diff --git a/libc/Android.bp b/libc/Android.bp
-index 2c0656f..e4367d6 100644
+index 2c0656f..1b1770f 100644
 --- a/libc/Android.bp
 +++ b/libc/Android.bp
-@@ -1008,6 +1008,19 @@ genrule {
+@@ -1008,6 +1008,24 @@ genrule {
      cmd: "$(location fs_config_generator.py) aidarray $(in) > $(out)",
  }
  
@@ -28,15 +30,20 @@ index 2c0656f..e4367d6 100644
 +cc_library_static {
 +    defaults: ["libc_defaults"],
 +    srcs: ["bionic/twoyi.cpp"],
++    // Two PATH_MAX buffers for calls with two paths (linkat, renameat...).
++    cflags: ["-Wframe-larger-than=12288"],
 +    cppflags: ["-Wold-style-cast"],
 +    include_dirs: ["bionic/libstdc++/include"],
 +    name: "libc_twoyi",
++    apex_available: [
++        "com.android.runtime",
++    ],
 +}
 +
  // ========================================================
  // libc_bionic_ndk.a- The portions of libc_bionic that can
  // be safely used in libc_ndk.a (no troublesome global data
-@@ -1448,6 +1461,7 @@ cc_library_static {
+@@ -1448,6 +1466,7 @@ cc_library_static {
      whole_static_libs: [
          "libarm-optimized-routines-string",
          "libasync_safe",
@@ -45,7 +52,7 @@ index 2c0656f..e4367d6 100644
          "libc_bionic_ndk",
          "libc_bootstrap",
 diff --git a/libc/SYSCALLS.TXT b/libc/SYSCALLS.TXT
-index 391e7af..5280128 100644
+index 391e7af..7888cda 100644
 --- a/libc/SYSCALLS.TXT
 +++ b/libc/SYSCALLS.TXT
 @@ -26,37 +26,37 @@
@@ -173,7 +180,7 @@ index 391e7af..5280128 100644
  ssize_t     readv(int, const struct iovec*, int)   all
  ssize_t     writev(int, const struct iovec*, int)  all
  int         __fcntl64:fcntl64(int, int, void*)  lp32
-@@ -132,8 +132,8 @@ int         __dup:dup(int)  all
+@@ -132,32 +132,32 @@ int         __dup:dup(int)  all
  int         __dup3:dup3(int, int, int)   all
  int         fsync(int)  all
  int         fdatasync(int) all
@@ -183,8 +190,11 @@ index 391e7af..5280128 100644
 +int         __twoyi_sys_fchown:fchown(int, uid_t, gid_t)    lp64
  void        sync(void)  all
  int         syncfs(int)  all
- int         __fsetxattr:fsetxattr(int, const char*, const void*, size_t, int) all
-@@ -143,21 +143,21 @@ int         fremovexattr(int, const char*) all
+-int         __fsetxattr:fsetxattr(int, const char*, const void*, size_t, int) all
++int         __twoyi_sys_fsetxattr:fsetxattr(int, const char*, const void*, size_t, int) all
+ ssize_t     __fgetxattr:fgetxattr(int, const char*, void*, size_t) all
+ ssize_t     __flistxattr:flistxattr(int, char*, size_t) all
+ int         fremovexattr(int, const char*) all
  
  int __getdents64:getdents64(unsigned int, struct dirent*, unsigned int)   all
  
@@ -347,10 +357,10 @@ index 391e7af..5280128 100644
  int sethostname(const char*, size_t)  all
 diff --git a/libc/bionic/twoyi.cpp b/libc/bionic/twoyi.cpp
 new file mode 100644
-index 0000000..6a5933f
+index 0000000..68d05b4
 --- /dev/null
 +++ b/libc/bionic/twoyi.cpp
-@@ -0,0 +1,1203 @@
+@@ -0,0 +1,1231 @@
 +/*
 + * Twoyi container support for bionic (Android 12).
 + *
@@ -450,6 +460,7 @@ index 0000000..6a5933f
 +int __twoyi_sys_getcwd(char*, size_t);
 +int __twoyi_sys_setxattr(const char*, const char*, const void*, size_t, int);
 +int __twoyi_sys_lsetxattr(const char*, const char*, const void*, size_t, int);
++int __twoyi_sys_fsetxattr(int, const char*, const void*, size_t, int);
 +ssize_t __twoyi_sys_getxattr(const char*, const char*, void*, size_t);
 +ssize_t __twoyi_sys_lgetxattr(const char*, const char*, void*, size_t);
 +ssize_t __twoyi_sys_listxattr(const char*, char*, size_t);
@@ -829,8 +840,8 @@ index 0000000..6a5933f
 +  unsigned long a5 = va_arg(ap, unsigned long);
 +  va_end(ap);
 +  switch (option) {
-+    case PR_CAPBSET_READ:
-+      return 1;
++    // PR_CAPBSET_READ goes to the kernel: init finds the last valid
++    // capability by reading until it fails.
 +    case PR_CAPBSET_DROP:
 +    case PR_SET_SECUREBITS:
 +    case PR_SET_KEEPCAPS:
@@ -886,7 +897,8 @@ index 0000000..6a5933f
 +  int (*open)(const char*, int);
 +  int (*ioctl)(int, unsigned long, void*);
 +  void* (*mmap)(void*, size_t, int, int, int, off_t);
-+  int (*driver_main)(int, char**);
++  // (device, join): runs the driver for |device| in this process.
++  int (*driver_main)(const char*, int);
 +};
 +VBinder g_vbinder[2] = {
 +    {"/system/lib64/libvbinder.so", "", false, nullptr, nullptr, nullptr, nullptr},
@@ -948,26 +960,34 @@ index 0000000..6a5933f
 +  return vb;
 +}
 +
++// Device names libvbinder uses (from the twoyi 8.1 ROM's libbinder and
++// service managers): binder is "/dev/vbinder".
++static const char* vbinder_device(int kind, const char* path) {
++  if (kind == 2) return "/dev/hwbinder";
++  if (path != nullptr && strcmp(path, "/dev/vndbinder") == 0) return "/dev/vndbinder";
++  return "/dev/vbinder";
++}
++
 +static int binder_kind(const char* path) {
 +  if (strcmp(path, "/dev/binder") == 0 || strcmp(path, "/dev/vndbinder") == 0) return 1;
 +  if (strcmp(path, "/dev/hwbinder") == 0) return 2;
 +  return 0;
 +}
 +
-+// Called by servicemanager (kind 1), vndservicemanager (kind 1) and
-+// hwservicemanager (kind 2) before they open their device: starts the
-+// userspace binder driver inside that process.
-+extern "C" int android_twoyi_binder_driver_main(int kind, int argc, char** argv) {
++// Called by servicemanager (kind 1, "/dev/binder"), vndservicemanager
++// (kind 1, "/dev/vndbinder") and hwservicemanager (kind 2) before they open
++// their device: starts the userspace binder driver inside that process.
++extern "C" int android_twoyi_binder_driver_main(int kind, const char* path) {
 +  if (kind != 1 && kind != 2) return set_errno(EINVAL);
 +  VBinder* vb = vbinder(kind - 1);
 +  if (vb->driver_main == nullptr) return set_errno(ENOSYS);
-+  return vb->driver_main(argc, argv);
++  return vb->driver_main(vbinder_device(kind, path), 0);
 +}
 +
 +static int open_binder(int kind, const char* path, int flags) {
 +  VBinder* vb = vbinder(kind - 1);
 +  if (vb->open == nullptr) return set_errno(ENODEV);
-+  int fd = vb->open(path, flags);
++  int fd = vb->open(vbinder_device(kind, path), flags);
 +  if (fd >= 0 && fd < kMaxBinderFd) g_fd_kind[fd] = kind;
 +  return fd;
 +}
@@ -1144,7 +1164,8 @@ index 0000000..6a5933f
 +  return strcmp(tail, "/maps") == 0 || strcmp(tail, "/smaps") == 0;
 +}
 +
-+static int open_filtered_maps(const char* path, int flags) {
++// Not inlined: keeps its buffers off the stack frame of __openat.
++__attribute__((noinline)) static int open_filtered_maps(const char* path, int flags) {
 +  int src = __twoyi_sys_openat(AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
 +  if (src < 0) return -1;
 +  int out = syscall(__NR_memfd_create, "twoyi-maps", (flags & O_CLOEXEC) ? MFD_CLOEXEC : 0);
@@ -1153,7 +1174,7 @@ index 0000000..6a5933f
 +    if (!(flags & O_CLOEXEC)) fcntl(src, F_SETFD, 0);
 +    return src;
 +  }
-+  char in[8192];
++  char in[2048];
 +  char pending[kRootLen];  // bytes that might be the start of TWOYI_ROOT
 +  size_t npending = 0;
 +  ssize_t n;
@@ -1186,10 +1207,8 @@ index 0000000..6a5933f
 +    if (int kind = binder_kind(path)) return open_binder(kind, path, flags);
 +    if (is_maps_path(path)) return open_filtered_maps(path, flags);
 +    if (is_self_exe(path) && guest_execfn() != nullptr) {
-+      char buf[kPathMax];
-+      const char* h = to_host(guest_execfn(), buf, sizeof(buf));
-+      if (h == nullptr) return -1;
-+      return __twoyi_sys_openat(AT_FDCWD, h, flags, mode);
++      path = guest_execfn();
++      dirfd = AT_FDCWD;
 +    }
 +  }
 +  TO_HOST(h, path);
@@ -1356,6 +1375,13 @@ index 0000000..6a5933f
 +  return __twoyi_sys_lsetxattr(h, name, v, s, f);
 +}
 +
++extern "C" int __fsetxattr(int fd, const char* name, const void* v, size_t s, int f) {
++  // System property areas and init's files get SELinux labels this way; the
++  // host refuses them, and init aborts if labelling property areas fails.
++  if (starts_with(name, "security.")) return 0;
++  return __twoyi_sys_fsetxattr(fd, name, v, s, f);
++}
++
 +extern "C" ssize_t getxattr(const char* path, const char* name, void* v, size_t s) {
 +  TO_HOST(h, path);
 +  return __twoyi_sys_getxattr(h, name, v, s);
@@ -1453,6 +1479,18 @@ index 0000000..6a5933f
 +}
 +
 +extern "C" int getsockopt(int fd, int level, int name, void* val, socklen_t* len) {
++  if (level == SOL_SOCKET && name == SO_PEERSEC && len != nullptr) {
++    // The host may not report a peer label (or report the app's); SELinux
++    // is disabled in the guest, so any valid context will do.
++    static const char kContext[] = "u:r:twoyi:s0";
++    if (val == nullptr || *len < sizeof(kContext)) {
++      *len = sizeof(kContext);
++      return set_errno(ERANGE);
++    }
++    memcpy(val, kContext, sizeof(kContext));
++    *len = sizeof(kContext);
++    return 0;
++  }
 +  int rc = __twoyi_sys_getsockopt(fd, level, name, val, len);
 +  if (rc == 0 && level == SOL_SOCKET && name == SO_PEERCRED && val != nullptr &&
 +      *len >= sizeof(struct ucred)) {

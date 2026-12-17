@@ -1,0 +1,13 @@
+// twoyi: stand-in for libkver, which libvintf links statically. The twoyi
+// mods build only needs libvintf to *link* servicemanager and friends; at
+// runtime the GSI's own libvintf.so is used. The real implementation is not
+// part of the slim checkout.
+cc_library_static {
+    name: "libkver",
+    host_supported: true,
+    vendor_available: true,
+    recovery_available: true,
+    srcs: ["kernel_release.cpp"],
+    export_include_dirs: ["include"],
+    stl: "libc++_static",
+}

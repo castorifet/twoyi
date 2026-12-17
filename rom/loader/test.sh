@@ -48,4 +48,15 @@ run $'argv[0]=st\nexecfn=/bin/hello_static\nenv=yes\nbss=7' -T "$root/bin/hello_
 run $'argv[0]=spie\nexecfn=/bin/hello_spie\nenv=yes\nbss=7' -T "$root/bin/hello_spie" /bin/hello_spie spie
 run $'argv[0]=/bin/hello\nargv[1]=-x\nargv[2]=/bin/script.sh\nargv[3]=arg\nexecfn=/bin/hello\nenv=yes\nbss=7' \
   -T "$root/bin/script.sh" /bin/script.sh script.sh arg
+
+# LOAD segments without file data that start mid-page, on a fresh page or in
+# the previous segment's last page (Android binaries linked by lld have them).
+for gap in "0x1000 + 0x123" "0x100"; do
+  sed "s/GAP/$gap/" "$here/tests/bssonly.ld.in" > "$work/bssonly.ld"
+  clang --target=aarch64-linux-gnu -O1 -ffreestanding -fno-builtin -nostdlib -static -fno-pic \
+    -fuse-ld=lld -Wl,-T,"$work/bssonly.ld" -Wl,-e,_start -o "$work/bssonly" "$here/tests/bssonly.c"
+  rc=0
+  qemu-aarch64 "$work/loader" -T "$work/bssonly" /bssonly bssonly || rc=$?
+  if [ $rc -eq 3 ]; then echo "ok: bss-only segment (gap $gap)"; else echo "FAIL: bss-only segment (gap $gap): rc=$rc"; fail=1; fi
+done
 exit $fail

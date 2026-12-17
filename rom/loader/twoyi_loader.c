@@ -260,6 +260,7 @@ static void load_elf(int fd, const char* path, Image* img) {
   if (is_err((long)base)) die("cannot reserve address space", path, (long)base);
   uintptr_t bias = (uintptr_t)base - lo;
 
+  uintptr_t mapped_end = 0; /* end of the pages mapped so far */
   for (int i = 0; i < eh.e_phnum; i++) {
     Phdr* p = &ph[i];
     if (p->p_type != PT_LOAD) continue;
@@ -268,24 +269,38 @@ static void load_elf(int fd, const char* path, Image* img) {
     uintptr_t seg_page = page_down(seg);
     uintptr_t file_end = seg + p->p_filesz;
     uintptr_t mem_end = seg + p->p_memsz;
-    int need_zero = p->p_memsz > p->p_filesz && (file_end & (g_page - 1)) != 0;
+    int has_bss = p->p_memsz > p->p_filesz;
+    /* bss starting inside a page that holds file data (this segment's, or
+     * the previous segment's for a file-less segment) is zeroed in place. */
+    int zero_in_page = has_bss && (file_end & (g_page - 1)) != 0 &&
+                       (p->p_filesz > 0 || seg_page < mapped_end);
 
     if (p->p_filesz > 0) {
-      void* m = sys_mmap((void*)seg_page, file_end - seg_page, prot | (need_zero ? PROT_WRITE : 0),
+      void* m = sys_mmap((void*)seg_page, file_end - seg_page,
+                         prot | (zero_in_page ? PROT_WRITE : 0),
                          MAP_PRIVATE | MAP_FIXED, fd, (long)page_down(p->p_offset));
       if (is_err((long)m)) die("cannot map segment", path, (long)m);
+      if (page_up(file_end) > mapped_end) mapped_end = page_up(file_end);
     }
-    if (p->p_memsz > p->p_filesz) {
-      if (need_zero) {
+    if (has_bss) {
+      uintptr_t anon;
+      if (zero_in_page) {
+        uintptr_t zp = page_down(file_end);
+        if (p->p_filesz == 0) sys_mprotect((void*)zp, g_page, prot | PROT_WRITE);
         memset((void*)file_end, 0, page_up(file_end) - file_end);
-        if (!(prot & PROT_WRITE)) sys_mprotect((void*)page_down(file_end), g_page, prot);
+        if (!(prot & PROT_WRITE)) sys_mprotect((void*)zp, g_page, prot);
+        anon = page_up(file_end);
+      } else if (p->p_filesz == 0) {
+        anon = seg_page; /* file-less segment on fresh pages */
+      } else {
+        anon = page_up(file_end);
       }
-      uintptr_t anon = page_up(file_end);
       if (mem_end > anon) {
         void* m = sys_mmap((void*)anon, page_up(mem_end) - anon, prot,
                            MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS, -1, 0);
         if (is_err((long)m)) die("cannot map bss", path, (long)m);
       }
+      if (page_up(mem_end) > mapped_end) mapped_end = page_up(mem_end);
     }
   }
 
