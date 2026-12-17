@@ -105,7 +105,7 @@ jobs:
           mkdir -p /mnt/mods
           (cd "$AOSP_DIR/out/target/product/twoyi_mods" && grep -v '^#' "$GITHUB_WORKSPACE/rom/mods/install.txt" | sed '/^$/d' | \
             xargs -I{} cp --parents {} /mnt/mods/)
-          rm -rf "$AOSP_DIR"
+          sudo rm -rf "${AOSP_DIR:?}"
           df -h /mnt
 
       - name: Assemble the rootfs
