@@ -174,7 +174,8 @@ LiveWallpapersPicker ManagedProvisioning MmsService MtpService Music MusicFX Nfc
 OneTimeInitializer PacProcessor PhotoTable PrintRecommendationService QuickSearchBox
 SecureElement SimAppDialog Stk Tag TeleService Traceur WallpaperBackup messaging
 CarrierConfig CarrierSetup EmergencyInfo SharedStorageBackup Telecom StorageManager
-StatementService WallpaperPicker
+StatementService WallpaperPicker SettingsIntelligence PrintSpooler CameraExtensionsProxy
+CallLogBackup ProxyHandler
 """.split()
 
 # Removed unless --keep-webview: ~160 MB unpacked, ~75 MB in rootfs.7z. The
@@ -235,6 +236,40 @@ def drop_old_vndk(root):
                     rm(os.path.join(p, fn))
 
 
+def build_props(sysd):
+    props = {}
+    for rel in ("build.prop", "product/etc/build.prop", "product/build.prop",
+                "system_ext/etc/build.prop"):
+        p = os.path.join(sysd, rel)
+        if os.path.isfile(p):
+            for line in open(p, errors="replace"):
+                if "=" in line and not line.startswith("#"):
+                    k, v = line.rstrip("\n").split("=", 1)
+                    props[k.strip()] = v.strip()
+    return props
+
+
+def trim_sounds(sysd):
+    """Keeps only the default ringtone, notification and alarm sounds."""
+    props = build_props(sysd)
+    keep = {props.get(k) for k in ("ro.config.ringtone", "ro.config.notification_sound",
+                                   "ro.config.alarm_alert")} - {None}
+    removed = 0
+    for part in ("product/media/audio", "media/audio"):
+        for kind in ("ringtones", "notifications", "alarms"):
+            d = os.path.join(sysd, part, kind)
+            if not os.path.isdir(d):
+                continue
+            files = sorted(os.listdir(d))
+            # Always leave one sound of each kind (some have no default prop).
+            fallback = set() if keep & set(files) else set(files[:1])
+            for fn in files:
+                if fn not in keep and fn not in fallback:
+                    rm(os.path.join(d, fn))
+                    removed += 1
+    log("removed %d optional sounds (kept %s)" % (removed, ", ".join(sorted(keep))))
+
+
 def trim_system(root, keep_webview):
     sysd = os.path.join(root, "system")
     for apex in REMOVE_APEXES:
@@ -270,11 +305,12 @@ def trim_system(root, keep_webview):
     # Fonts: Roboto, monospace, CJK (Sans), emoji and symbols. Missing
     # families are skipped by the framework (SystemFonts.java).
     fonts = os.path.join(sysd, "fonts")
-    keep = re.compile(r"^(Roboto|DroidSansMono|CutiveMono|NotoSansCJK|NotoColorEmoji|NotoSansSymbols|SourceSansPro|Carrois|ComingSoon|DancingScript)")
+    keep = re.compile(r"^(Roboto|DroidSansMono|NotoSansCJK|NotoColorEmoji|NotoSansSymbols)")
     if os.path.isdir(fonts):
         for fn in os.listdir(fonts):
             if not keep.match(fn):
                 rm(os.path.join(fonts, fn))
+    trim_sounds(sysd)
     removed = 0
     for part in ("", "system_ext", "product"):
         for kind in ("app", "priv-app"):

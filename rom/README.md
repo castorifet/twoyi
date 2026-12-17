@@ -38,12 +38,13 @@ twoyi 專用的屬性在 `vendor/twoyi.prop`，開機腳本在 `vendor/etc/init/
   zygote 改成 `zygote64`。
 - **APEX**：刪掉給舊版 vendor 用的 VNDK v28–v31（893 MB），以及 GSI 在 `system_ext/apex`
   另外放的一份重複 APEX；另外刪掉 CellBroadcast。
-- **App**：刪掉電話、簡訊、相機、相簿、時鐘、日曆、音樂、Telecom、藍牙、NFC 等 47 個
+- **App**：刪掉電話、簡訊、相機、相簿、時鐘、日曆、音樂、Telecom、藍牙、NFC、列印等 50 個
   （清單在 `REMOVE_APPS`）。
+- **音效**：鈴聲／通知音／鬧鐘音只留系統預設的那幾個（約省 9 MB）。
 - **WebView 預設刪除**：解開後約 160 MB，在 7z 裡約佔 75 MB。系統開機和內建 App 都不需要它，
   但是內嵌網頁的第三方 App 會無法使用。加上 `--keep-webview`（workflow 的 `keep_webview`）
   就會保留，rootfs.7z 大約會變成 295 MB。
-- **字型**：只留 Roboto、等寬字型、Noto Sans CJK 和 emoji。少掉的字型 framework 會自動跳過。
+- **字型**：只留 Roboto、等寬字型、Noto Sans CJK、符號和 emoji。少掉的字型 framework 會自動跳過。
 - **vendor**：只留 14 個 HAL 服務（composer、health、gatekeeper、keymaster、power、audio…），
   再依照連結關係刪掉不再被用到的 124 個函式庫，並刪掉對應的 VINTF 宣告。
 
@@ -51,7 +52,7 @@ twoyi 專用的屬性在 `vendor/twoyi.prop`，開機腳本在 `vendor/etc/init/
 
 | 項目 | 目標 | 實測 |
 | --- | --- | --- |
-| rootfs.7z | 175–225 MB | **221.0 MB**（未壓縮 799 MB） |
+| rootfs.7z | 175–225 MB | **約 213 MB**（未壓縮 787 MB；本機 p7zip 實測，CI 上大約多 8 MB） |
 | APK | 250–300 MB | 約 rootfs.7z + 15 MB ≈ 236 MB |
 
 rootfs.7z 落在目標範圍內時，APK 一定會比 250 MB 小，兩個目標沒辦法同時成立。
@@ -105,7 +106,7 @@ rom/scripts/pack-rootfs.sh rom/out/rootfs
 
 - 7 個 patch 能乾淨地套進 `android-12.1.0_r11`。所有替換模組（36 個檔案）都在精簡 tree 裡
   **實際編譯成功**。
-- 組裝和打包都完整跑過，rootfs.7z 為 221 MB；組裝時會檢查 vendor 的函式庫依賴，
+- 組裝和打包都完整跑過；GitHub Actions 上的 ROM workflow 也從頭到尾跑成功（約 18 分鐘，有 ccache 時）；組裝時會檢查 vendor 的函式庫依賴，
   目前沒有缺漏。
 - 在 x86 上用 qemu-aarch64 **實際開機**（binfmt，CPU 模擬 Cortex-A72）：
   - init 跑完整個開機流程（early-init → post-fs-data → zygote-start → boot）。
