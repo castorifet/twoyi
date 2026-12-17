@@ -43,8 +43,11 @@ jobs:
 
       - name: Install Rust and cargo-xdk
         run: |
-          rustup target add aarch64-linux-android
           cargo install --git https://github.com/tiann/cargo-xdk --locked || cargo install --git https://github.com/tiann/cargo-xdk
+          # Rust >= 1.68 links Android binaries against libunwind, which NDK 22
+          # (needed by this project) does not have. 1.67 still uses libgcc.
+          rustup toolchain install 1.67.1 --profile minimal --target aarch64-linux-android
+          (cd app/rs && rustup override set 1.67.1)
 
       - name: Get the Android 12 ROM
         if: inputs.rom_run_id != ''
