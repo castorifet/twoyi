@@ -25,7 +25,8 @@ permissions:
 
 env:
   AOSP_DIR: /mnt/aosp
-  CCACHE_DIR: /mnt/ccache
+  # Inside out/: the AOSP build sandbox only lets actions write there.
+  CCACHE_DIR: /mnt/aosp/out/ccache
   CCACHE_MAXSIZE: 8G
   CCACHE_COMPRESS: "1"
 
@@ -39,7 +40,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
             /usr/local/share/boost /usr/local/graalvm /usr/local/share/powershell /usr/share/swift || true
           sudo docker image prune --all --force >/dev/null 2>&1 || true
-          sudo mkdir -p /mnt/aosp /mnt/ccache /mnt/mods /mnt/work && sudo chown -R "$USER" /mnt/aosp /mnt/ccache /mnt/mods /mnt/work
+          sudo mkdir -p /mnt/aosp/out/ccache /mnt/mods /mnt/work && sudo chown -R "$USER" /mnt/aosp /mnt/mods /mnt/work
           df -h / /mnt
 
       - uses: actions/checkout@v4
@@ -62,7 +63,7 @@ jobs:
       - name: Restore ccache
         uses: actions/cache/restore@v4
         with:
-          path: /mnt/ccache
+          path: /mnt/aosp/out/ccache
           key: rom-mods-ccache-${{ hashFiles('rom/patches/**', 'rom/mods/**') }}-${{ github.run_id }}
           restore-keys: |
             rom-mods-ccache-${{ hashFiles('rom/patches/**', 'rom/mods/**') }}-
@@ -85,7 +86,7 @@ jobs:
         if: always() && steps.build.outcome != 'skipped'
         uses: actions/cache/save@v4
         with:
-          path: /mnt/ccache
+          path: /mnt/aosp/out/ccache
           key: rom-mods-ccache-${{ hashFiles('rom/patches/**', 'rom/mods/**') }}-${{ github.run_id }}
 
       - name: Upload build logs
