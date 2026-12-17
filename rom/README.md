@@ -7,10 +7,10 @@
 | --- | --- |
 | Google 官方 **Android 12L arm64 GSI**（`SQ3A.220705.003.A1`） | 整個 `/system`：framework、App、APEX |
 | Google 官方 **Android 12L arm64 模擬器映像** | 只取 `/vendor` 分割區，並刪到只剩不需要硬體的 HAL |
-| **自己編譯的約 30 個模組**（`mods/targets.txt`） | bionic、init、libselinux、servicemanager／hwservicemanager／vndservicemanager、vold、goldfish 繪圖驅動、gralloc 2.0 HAL |
+| **自己編譯的 32 個模組**（`mods/targets.txt`） | bionic、init、linkerconfig、libselinux、servicemanager／hwservicemanager／vndservicemanager、vold、goldfish 繪圖驅動、gralloc 2.0 HAL |
 | 官方 twoyi 0.5.4 | `libvbinder.so`／`libvhwbinder.so`（閉源的 userspace binder driver） |
 
-只要編譯這些模組，所以不需要完整的 AOSP：精簡版 checkout（`mods/projects.txt`，116 個專案）
+只要編譯這些模組，所以不需要完整的 AOSP：精簡版 checkout（`mods/projects.txt`，117 個專案）
 加上編譯輸出約 30 GB，在 4 核心機器上大約 1 小時就能編完，**GitHub 免費 runner 就跑得動**。
 
 ## 運作方式
@@ -103,33 +103,42 @@ rom/scripts/pack-rootfs.sh rom/out/rootfs
 
 已經驗證：
 
-- 7 個 patch 能乾淨地套進 `android-12.1.0_r11`，所有替換模組都在精簡 tree 裡**實際編譯成功**。
-- 組裝和打包完整跑過，產生 221 MB 的 rootfs.7z；組裝時會檢查 vendor 的函式庫依賴，
+- 7 個 patch 能乾淨地套進 `android-12.1.0_r11`。所有替換模組（36 個檔案）都在精簡 tree 裡
+  **實際編譯成功**。
+- 組裝和打包都完整跑過，rootfs.7z 為 221 MB；組裝時會檢查 vendor 的函式庫依賴，
   目前沒有缺漏。
-- 在 x86 主機上用 qemu-aarch64 跑「GSI＋我們的 bionic＋loader」，以下都正常：
-  路徑轉換、`/proc/cmdline` 來自 rootfs、`/proc/self/exe` 回報客體路徑、shell 透過 loader
-  執行子程式、建立和讀取 symlink、`cd`／`pwd`。
-- Android 12 的 init 在 qemu 上啟動成功：完成屬性初始化（套用了 `zygote64` 和
-  arm64-only 設定）、建立 property_service、讀取 `/vendor/etc/init/hw/init.twoyi.rc`
-  等設定檔。
-- 驗證過程中發現並修好了三個真機上會出事的問題：`libc_twoyi` 缺 `apex_available`、
-  預先建立的 `/dev/__properties__` 會讓 scudo 在 MTE 處理器上壞掉、
-  `fsetxattr(security.selinux)` 失敗會讓 init abort。
+- 在 x86 上用 qemu-aarch64 **實際開機**（binfmt，CPU 模擬 Cortex-A72）：
+  - init 跑完整個開機流程（early-init → post-fs-data → zygote-start → boot）。
+  - servicemanager、hwservicemanager、vndservicemanager 在自己的行程裡跑 libvbinder，
+    其他行程透過它做 binder IPC（`service list` 有回應）。
+  - logd、vold、netd、keystore2、statsd、credstore 和 vendor 的 HAL 都能常駐：
+    keymaster、gatekeeper、health、power、lights、suspend、hidl allocator。
+  - **zygote 載入 ART，並完成整個 Java framework 的 preload**。
+  - 卡在 surfaceflinger、gralloc、HWC：它們需要 App 端 `libOpenglRender.so` 提供的
+    `/opengles`，只有在手機上才有。surfaceflinger 一重啟就會連帶重啟 zygote，所以 qemu 上
+    到不了 system_server。
+- 透過這個測試找到並修好的問題：loader 處理「沒有檔案內容的 LOAD 段」時出錯、
+  vbinder 的裝置名稱和 socket 目錄（`/dev/vbinder`、`/dev/binderfs/{hw,vnd}binder`）、
+  `fsetxattr(security.*)`、`PR_CAPBSET_READ` 造成無窮迴圈、`SO_PEERSEC`、
+  service manager 的 SELinux 檢查、靜態連結的 linkerconfig（改成用我們的 bionic 編譯）、
+  `/apex` 必須是真的目錄、預先建立 `/dev/__properties__` 造成的 scudo 問題、
+  GSI 的 `init.vndk-nodef.rc` 會觸發重開機。
 
 尚未驗證（需要 arm64 Android 手機）：
 
-1. **libvbinder（8.1 版）跟 Android 12 libbinder 能不能搭配**：qemu 測不了，因為它需要
-   真的 Android 宿主。
-2. **App 裡的舊版 `libOpenglRender.so` 跟 Android 12 的 GL encoder 相不相容**，
-   以及畫面能不能顯示。
-3. zygote／system_server 能不能開機完成；netd／DNS 能不能運作；vold 的儲存空間能不能用。
-4. 音訊會用模擬器的 audio HAL，宿主上很可能沒有聲音。
+1. **畫面**：App 裡的舊版 `libOpenglRender.so` 跟 Android 12 的 GL encoder、`gralloc.twoyi`、
+   `hwcomposer.ranchu` 能不能搭配。
+2. system_server 之後的流程：開機完成、App 安裝、儲存空間、網路與 DNS。
+3. **有 MTE 的手機**（CPU 有 `HWCAP2_MTE`，例如部分 Pixel 8 以後的機種）：在 qemu 裡把 MTE
+   打開時，zygote 存取帶標記的指標會 SIGSEGV。這是不是 qemu 才有的問題，還要在實機上確認。
+4. 音訊：模擬器的 audio HAL 在宿主上很可能沒有聲音。
 
 ## 除錯
 
 - 客體 init 的輸出會寫到 `/data/data/io.twoyi/log.txt`。
 - 某個服務一直當掉時，可以先把它加進 `vendor/twoyi.prop` 的 `ro.twoyi.skip_services`。
-- 不用手機也能測：在 x86 Linux 上註冊 `qemu-aarch64-static` 的 binfmt，把
-  `/data/data/io.twoyi/rootfs` 連到 rootfs，再執行
+- 不用手機也能測：在 x86 Linux 上註冊 `qemu-aarch64-static` 的 binfmt，把 rootfs 放在
+  `/data/data/io.twoyi/rootfs`（要是真的目錄，不能是 symlink）。`pack-rootfs.sh` 加上
+  `TWOYI_NO_7Z=1` 可以跳過壓縮。之後執行
   `rom/out/loader -T /data/data/io.twoyi/rootfs/system/bin/sh /system/bin/sh sh`。
   loader 可以用 `rom/loader/build.sh rom/out/loader` 編出來。
