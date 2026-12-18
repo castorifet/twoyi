@@ -70,6 +70,42 @@ public class LogEvents {
         return new File(context.getDataDir(), "last_kmsg.txt");
     }
 
+    // Android 12 ROM: the guest's logcat (its logd), saved when boot fails.
+    public static File getGuestLogcatFile(Context context) {
+        return new File(context.getDataDir(), "guest_logcat.txt");
+    }
+
+    /**
+     * Dumps the guest's logcat by running the guest's own logcat through the
+     * twoyi loader. Only for ROMs that use it (Android 12); needs the guest's
+     * logd to be running.
+     */
+    public static void saveGuestLogcat(Context context) {
+        saveGuestLogcat(context, getGuestLogcatFile(context));
+    }
+
+    private static void saveGuestLogcat(Context context, File out) {
+        if (!RomManager.usesTwoyiLoader(context)) {
+            return;
+        }
+        File rootfs = RomManager.getRootfsDir(context);
+        String loader = RomManager.getLoaderPath(context);
+        ProcessBuilder pb = new ProcessBuilder(loader, "-T",
+                new File(rootfs, "system/bin/logcat").getAbsolutePath(),
+                "/system/bin/logcat", "logcat", "-d", "-b", "all", "-v", "threadtime");
+        pb.environment().put("TYLOADER", loader);
+        pb.directory(rootfs);
+        pb.redirectErrorStream(true);
+        pb.redirectOutput(out);
+        try {
+            Process process = pb.start();
+            if (!process.waitFor(20, java.util.concurrent.TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static class ReportItem {
         File file;
         String entry;
@@ -101,6 +137,18 @@ public class LogEvents {
         // last kmsg log
         File lastKmsgFile = getLastKmsgFile(context);
         reportItems.add(ReportItem.create(lastKmsgFile));
+
+        // guest logcat (Android 12 ROM): the current one if the guest runs,
+        // and the one saved at the last boot failure
+        File guestLogcatNow = new File(context.getCacheDir(), "guest_logcat_now.txt");
+        saveGuestLogcat(context, guestLogcatNow);
+        if (guestLogcatNow.exists()) {
+            reportItems.add(ReportItem.create(guestLogcatNow));
+        }
+        File guestLogcat = getGuestLogcatFile(context);
+        if (guestLogcat.exists()) {
+            reportItems.add(ReportItem.create(guestLogcat));
+        }
 
         // logcat
         File logcatFile = getLogcatFile(context);

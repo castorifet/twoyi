@@ -66,5 +66,6 @@ on boot
     setprop debug.egl.hw 1
 
 on property:sys.boot_completed=1
-    # The app polls this to hide its boot log.
     setprop twoyi.boot_completed 1
+    # Tell the twoyi app (it waits for this before showing the guest).
+    exec_background - root root -- /vendor/bin/twoyi_notify BOOT_COMPLETED

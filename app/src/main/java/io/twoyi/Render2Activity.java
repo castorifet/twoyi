@@ -206,11 +206,16 @@ public class Render2Activity extends Activity implements View.OnTouchListener {
             if (true) {
                 boolean success = false;
                 try {
-                    success = TwoyiStatusManager.getInstance().waitBoot(15, TimeUnit.SECONDS);
+                    // Android 12's first boot (package scan, dexopt) takes much
+                    // longer than the 8.1 ROM's.
+                    long timeout = RomManager.usesTwoyiLoader(getApplicationContext()) ? 300 : 15;
+                    success = TwoyiStatusManager.getInstance().waitBoot(timeout, TimeUnit.SECONDS);
                 } catch (Throwable ignored) {
                 }
 
                 if (!success) {
+                    // Keep the guest's own log: the guest dies with us.
+                    LogEvents.saveGuestLogcat(getApplicationContext());
                     LogEvents.trackBootFailure(getApplicationContext());
 
                     runOnUiThread(() -> Toast.makeText(getApplicationContext(), R.string.boot_failed, Toast.LENGTH_SHORT).show());

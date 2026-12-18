@@ -1,0 +1,8 @@
+// Sends BOOT_COMPLETED (and other messages) to the twoyi app; started from
+// /vendor/etc/init/hw/init.twoyi.rc.
+cc_binary {
+    name: "twoyi_notify",
+    vendor: true,
+    srcs: ["twoyi_notify.c"],
+    cflags: ["-Wall", "-Werror"],
+}

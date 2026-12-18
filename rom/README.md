@@ -136,6 +136,15 @@ rom/scripts/pack-rootfs.sh rom/out/rootfs
 
 ## 除錯
 
+- **開機流程**：開機完成時，客體的 `/vendor/bin/twoyi_notify` 會透過抽象 socket
+  `@TWOYI_SOCK` 送 `BOOT_COMPLETED` 給 App（原本 8.1 ROM 是由改過的 system_server 送的）。
+  Android 12 ROM 的 App 最多等 5 分鐘，8.1 ROM 是 15 秒。
+- **拿 log**：App 的「設定 → 傳送日誌」產生的 bugreport.zip 裡有：
+  - `kmsg.txt`／`last_kmsg.txt`：客體 init 的輸出。
+  - `guest_logcat_now.txt`：客體的 logcat（客體正在執行時）。
+  - `guest_logcat.txt`：上一次開機逾時當下存下來的客體 logcat。
+  - 客體的 tombstones 和 dropbox。
+
 - 客體 init 的輸出會寫到 `/data/data/io.twoyi/log.txt`。
 - 某個服務一直當掉時，可以先把它加進 `vendor/twoyi.prop` 的 `ro.twoyi.skip_services`。
 - 不用手機也能測：在 x86 Linux 上註冊 `qemu-aarch64-static` 的 binfmt，把 rootfs 放在

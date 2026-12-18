@@ -20,6 +20,7 @@ system/bin/hwservicemanager
 system/bin/vold
 vendor/bin/vndservicemanager
 vendor/etc/init/vndservicemanager.rc
+vendor/bin/twoyi_notify
 # graphics: goldfish-opengl over the twoyi socket, ashmem gralloc, HWC
 vendor/lib64/hw/gralloc.twoyi.so
 vendor/lib64/hw/hwcomposer.ranchu.so
